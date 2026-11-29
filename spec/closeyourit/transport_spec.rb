@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../support/virtual_clock"
+
 RSpec::Matchers.define_negated_matcher :not_change, :change
 
 RSpec.describe CloseYourIt::Transport do
@@ -53,6 +55,172 @@ RSpec.describe CloseYourIt::Transport do
     expect { transport.send_event({ "level" => "error" }, path: path) }
       .to change { CloseYourIt.stats[:failed] }.by(1)
     expect(CloseYourIt.internal_logger).to have_received(:error)
+  end
+
+  # CYRB-41 — every phase of a send has a limit, the body write included, and one clock caps the
+  # whole attempt so a slow but active network cannot stretch it past MAX_REQUEST_SECONDS.
+  describe "time limits (CYRB-41)" do
+    let(:seen) { [] }
+
+    before do
+      allow(CloseYourIt.internal_logger).to receive(:error)
+      allow(CloseYourIt.internal_logger).to receive(:warn)
+      CloseYourIt.init do |c|
+        c.endpoint_url = "https://closeyour.it"
+        c.token = "tok"
+        c.project_id = "proj-1"
+        c.on_diagnostic = ->(event, details) { seen << [ event, details ] }
+      end
+    end
+
+    it "declares a 24s cap per attempt that includes the write phase" do
+      expect(described_class::WRITE_TIMEOUT).to eq(3)
+      expect(described_class::MAX_REQUEST_SECONDS).to eq(
+        (described_class::OPEN_TIMEOUT + described_class::WRITE_TIMEOUT + described_class::READ_TIMEOUT) *
+          (described_class::MAX_REDIRECTS + 1)
+      )
+      expect(described_class::MAX_REQUEST_SECONDS).to eq(24)
+    end
+
+    it "applies the open, write and read timeouts to every request" do
+      connections = []
+      allow(Net::HTTP).to receive(:new).and_wrap_original { |original, *args| original.call(*args).tap { |h| connections << h } }
+      stub_request(:post, url).to_return(status: 202)
+
+      transport.send_event({ "level" => "error" }, path: path)
+
+      expect(connections.map { |h| [ h.open_timeout, h.write_timeout, h.read_timeout ] }).to eq([ [ 2, 3, 3 ] ])
+    end
+
+    it "counts a stalled write as ONE timeout, not as a generic network failure" do
+      stub_request(:post, url).to_raise(Net::WriteTimeout)
+
+      expect { transport.send_event({ "level" => "error" }, path: path) }
+        .to change { CloseYourIt.stats[:timeout] }.by(1)
+        .and change { CloseYourIt.stats[:failed] }.by(1)
+      expect(seen).to include([ :timeout, { error: "Net::WriteTimeout" } ])
+      expect(seen.map(&:first)).not_to include(:drop)
+    end
+
+    # The attempt clock under a controlled clock: Timeout.timeout(MAX_REQUEST_SECONDS) is replaced by a
+    # VirtualClock deadline and the fake network advances virtual time as it transmits, so the real cap
+    # is exercised without any test waiting on the real clock. Other Timeout.timeout calls stay real.
+    context "under a controlled clock" do
+      let(:clock) { VirtualClock.new }
+      # A slow but active network: small chunks, each far below the per-operation timeouts, so they are
+      # renewed at every chunk and only the attempt clock can end the send.
+      let(:chunk) { 0.25 }
+
+      before do
+        allow(Timeout).to receive(:timeout).and_wrap_original do |original, seconds, *rest, &block|
+          rest.empty? ? clock.within(seconds, &block) : original.call(seconds, *rest, &block)
+        end
+      end
+
+      # A response that takes `seconds` of virtual time to arrive, `chunk` by `chunk`.
+      def slow(seconds, **response)
+        lambda do |_request|
+          (seconds / chunk).round.times { clock.advance(chunk) }
+          { status: 200 }.merge(response)
+        end
+      end
+
+      it "runs every attempt under ONE clock of MAX_REQUEST_SECONDS and still delivers a healthy send" do
+        stub_request(:post, url).to_return(slow(1, status: 202))
+
+        expect { transport.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:sent] }.by(1)
+          .and(not_change { CloseYourIt.stats[:timeout] })
+        expect(clock.clocks).to eq([ described_class::MAX_REQUEST_SECONDS ])
+      end
+
+      it "interrupts a slow but active attempt at the cap and counts ONE timeout" do
+        # 60s is the write timeout Net::HTTP used to allow: the trickle would outlast the cap by far.
+        stub_request(:post, url).to_return(slow(60))
+
+        expect { transport.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:timeout] }.by(1)
+          .and change { CloseYourIt.stats[:failed] }.by(1)
+          .and(not_change { CloseYourIt.stats[:sent] })
+        expect(clock.now).to eq(described_class::MAX_REQUEST_SECONDS)
+        expect(seen).to include([ :timeout, { error: "Timeout::Error" } ])
+      end
+
+      it "runs the followed redirects under the same clock" do
+        # Each hop alone (10s) stays under the cap; the three of them together (30s) do not.
+        stub = stub_request(:post, url).to_return(slow(10, status: 301, headers: { "Location" => path }))
+
+        expect { transport.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:timeout] }.by(1)
+          .and change { CloseYourIt.stats[:failed] }.by(1)
+        expect(stub).to have_been_requested.times(described_class::MAX_REDIRECTS + 1)
+        expect(clock.clocks).to eq([ described_class::MAX_REQUEST_SECONDS ])
+        expect(clock.now).to eq(described_class::MAX_REQUEST_SECONDS)
+      end
+
+      it "keeps the retry waits outside the attempt clock" do
+        retrying = described_class.new(config, retries: 1)
+        # The wait alone is longer than the cap: inside the clock it would interrupt the send.
+        allow(retrying).to receive(:pause) do |_seconds|
+          clock.advance(30)
+          false
+        end
+        stub_request(:post, url).to_return(slow(20, status: 503), slow(20, status: 202))
+
+        expect { retrying.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:sent] }.by(1)
+          .and(not_change { CloseYourIt.stats[:timeout] })
+        expect(clock.clocks).to eq([ described_class::MAX_REQUEST_SECONDS ] * 2)
+        expect(clock.now).to eq(70)
+      end
+
+      it "gives every retry its own clock and still counts ONE failure and ONE timeout per event" do
+        retrying = described_class.new(config, retries: 1)
+        allow(retrying).to receive(:pause).and_return(false)
+        stub_request(:post, url).to_return(slow(60))
+
+        expect { retrying.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:timeout] }.by(1)
+          .and change { CloseYourIt.stats[:failed] }.by(1)
+          .and change { CloseYourIt.stats[:retried] }.by(1)
+        expect(clock.clocks).to eq([ described_class::MAX_REQUEST_SECONDS ] * 2)
+        expect(clock.now).to eq(2 * described_class::MAX_REQUEST_SECONDS)
+      end
+    end
+
+    # Real sockets, nothing stubbed but the server: the real attempt clock lets a healthy send through.
+    context "against a real local server" do
+      let(:server) { TCPServer.new("127.0.0.1", 0) }
+      let(:threads) { [] }
+
+      before do
+        WebMock.disable_net_connect!(allow_localhost: true)
+        config.endpoint_url = "http://127.0.0.1:#{server.addr[1]}"
+      end
+
+      after do
+        server.close
+        threads.each { |thread| thread.kill.join(1) }
+        WebMock.disable_net_connect!
+      end
+
+      it "still delivers a healthy send" do
+        threads << Thread.new do
+          socket = server.accept
+          length = 0
+          while (line = socket.gets) && line != "\r\n"
+            length = line.split(":", 2).last.to_i if line.downcase.start_with?("content-length:")
+          end
+          socket.read(length)
+          socket.write("HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+          socket.close
+        end
+
+        expect { transport.send_event({ "level" => "error" }, path: path) }
+          .to change { CloseYourIt.stats[:sent] }.by(1)
+          .and(not_change { CloseYourIt.stats[:timeout] })
+      end
+    end
   end
 
   it "increments stats.sent on a 2xx response" do

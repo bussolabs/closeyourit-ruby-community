@@ -7,6 +7,18 @@ e il progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-11-29
+
+### Corretto
+
+- **La pagina di provenienza non porta più i codici del suo indirizzo.** L'intestazione `Referer` si ferma prima del punto interrogativo o del cancelletto e perde eventuali `utente:password@`, sempre, anche con `send_pii = true`. Chi leggeva i parametri della pagina di provenienza per capire un errore non li vedrà più. (CYRB-34)
+
+## [0.18.0] - 2026-11-20
+
+### Corretto
+
+- **Un invio non resta più appeso su una rete lenta o ferma.** Prima la trasmissione dei dati verso il servizio poteva attendere fino a 60 secondi per ogni scrittura, e una rete lenta ma attiva poteva allungare un tentativo senza limite. Ora ogni scrittura attende al massimo 3 secondi, come la lettura, e un orologio unico interrompe il tentativo, redirect compresi, dopo 24 secondi; in entrambi i casi l'invio è contato come scaduto. L'attesa predefinita alla chiusura (`shutdown_timeout`) passa da 15 a 24 secondi, lo stesso tetto; chi vuole un'uscita più rapida può abbassarla. (CYRB-41)
+
 ## [0.17.2] - 2026-11-20
 
 ### Corretto

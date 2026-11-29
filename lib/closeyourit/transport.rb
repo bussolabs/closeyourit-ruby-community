@@ -12,17 +12,22 @@ module CloseYourIt
   # with `Authorization: Bearer`. Never raises: every network error is logged and swallowed.
   class Transport
     OPEN_TIMEOUT = 2
+    # Each single write of the body, like each single read, may wait at most this long (CYRB-41):
+    # Net::HTTP's default is 60s, so a network that stopped accepting data kept the send hanging.
+    WRITE_TIMEOUT = 3
     READ_TIMEOUT = 3
     # Net::HTTP does not follow redirects: the canonical host may answer 301 (e.g. apex → www).
     # We re-POST to Location keeping method + body, so the event is not silently lost — but only while
     # Location stays on the configured endpoint's authority (see #same_authority?).
     MAX_REDIRECTS = 2
 
-    # Maximum duration of ONE send_event: open + read, repeated for every followed redirect. It is the
-    # cap the end-of-life drain must be able to wait for, otherwise it abandons a still healthy send
-    # (CYRB-24). Retries do not stretch it: on process exit the pending wait is interrupted and no new
-    # attempt starts (see #stop_retries!).
-    MAX_REQUEST_SECONDS = (OPEN_TIMEOUT + READ_TIMEOUT) * (MAX_REDIRECTS + 1)
+    # Maximum duration of ONE attempt: open + write + read, repeated for every followed redirect. It is
+    # the cap the end-of-life drain must be able to wait for, otherwise it abandons a still healthy send
+    # (CYRB-24). The per-operation timeouts alone do not guarantee it: a slow but active network renews
+    # them at every chunk, so the whole attempt also runs under one clock of this length (CYRB-41, see
+    # #attempt_post). Retries do not stretch it: on process exit the pending wait is interrupted and no
+    # new attempt starts (see #stop_retries!).
+    MAX_REQUEST_SECONDS = (OPEN_TIMEOUT + WRITE_TIMEOUT + READ_TIMEOUT) * (MAX_REDIRECTS + 1)
 
     # A busy server or a passing failure is retried, like the Python client (CYRB-44): at most
     # MAX_RETRIES more attempts, waiting RETRY_BASE_DELAY doubled at every attempt plus up to 100%
@@ -35,9 +40,10 @@ module CloseYourIt
     # non-2xx (400 bad data, 401 bad token, 404 unknown project, a refused redirect…) is final.
     RETRY_STATUSES = [ 408, 425, 429 ].freeze
 
-    # A network timeout (open or read) is a special send failure: we keep it apart from non-2xx and
-    # other network errors because it typically signals connectivity problems (CYRB-12).
-    TIMEOUT_ERRORS = [ Net::OpenTimeout, Net::ReadTimeout, Timeout::Error ].freeze
+    # A network timeout (open, write, read or the whole attempt) is a special send failure: we keep it
+    # apart from non-2xx and other network errors because it typically signals connectivity problems
+    # (CYRB-12).
+    TIMEOUT_ERRORS = [ Net::OpenTimeout, Net::WriteTimeout, Net::ReadTimeout, Timeout::Error ].freeze
 
     # `retries` is the number of extra attempts after the first one. The Client passes 0 when the
     # worker is synchronous (async_threads 0): there the send runs on the app's thread, and waiting
@@ -85,9 +91,12 @@ module CloseYourIt
     end
 
     # One attempt, redirects included. A network error is returned rather than raised, so the retry
-    # loop decides on it like on a status.
+    # loop decides on it like on a status. The attempt runs under ONE clock of MAX_REQUEST_SECONDS
+    # (CYRB-41); the retry waits stay outside it. When it expires the attempt is interrupted wherever
+    # it is — Net::HTTP closes the connection on the way out — and the Timeout::Error is counted as a
+    # timeout like the per-operation ones.
     def attempt_post(uri, body, path)
-      [ post(uri, body, path), nil ]
+      [ Timeout.timeout(MAX_REQUEST_SECONDS) { post(uri, body, path) }, nil ]
     rescue StandardError => e
       [ nil, e ]
     end
@@ -193,6 +202,7 @@ module CloseYourIt
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = uri.scheme == "https"
       http.open_timeout = OPEN_TIMEOUT
+      http.write_timeout = WRITE_TIMEOUT
       http.read_timeout = READ_TIMEOUT
 
       request = Net::HTTP::Post.new(uri.request_uri)

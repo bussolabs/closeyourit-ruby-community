@@ -227,6 +227,82 @@ RSpec.describe CloseYourIt::Rails::RequestContext do
     }
   end
 
+  describe "Referer (previous page address, cut before the query string)" do
+    # Token and fragment are assembled at runtime: the event carries the source lines around each
+    # backtrace frame (this file included), so a literal here would show up in the body on its own.
+    let(:reset_token) { %w[s3cr3t T0k3n].join }
+    let(:reset_fragment) { %w[step 2].join("-") }
+    let(:reset_referer) { "https://app.test/users/password/edit?reset_password_token=#{reset_token}##{reset_fragment}" }
+
+    def referer_via(value, header_env = "HTTP_REFERER")
+      capture_request_via(env.merge(header_env => value)).dig("headers", "Referer")
+    end
+
+    it "drops the query string and the fragment" do
+      enable!
+      expect(referer_via(reset_referer)).to eq("https://app.test/users/password/edit")
+    end
+
+    it "drops a fragment without a query string" do
+      enable!
+      expect(referer_via("https://app.test/docs#token=abc")).to eq("https://app.test/docs")
+    end
+
+    it "keeps a Referer without parameters identical" do
+      enable!
+      expect(referer_via("https://app.test/orders/42")).to eq("https://app.test/orders/42")
+    end
+
+    it "drops user:pass@ credentials from the address" do
+      enable!
+      expect(referer_via("https://anna:hunter2@app.test/orders?x=1")).to eq("https://app.test/orders")
+    end
+
+    it "cuts the Referer even when send_pii is true" do
+      enable!(send_pii: true)
+      expect(referer_via(reset_referer)).to eq("https://app.test/users/password/edit")
+    end
+
+    it "matches the allowlist name case-insensitively" do
+      enable!(request_header_allowlist: %w[referer])
+      headers = capture_request_via(env.merge("HTTP_REFERER" => reset_referer))["headers"]
+      expect(headers).to eq("referer" => "https://app.test/users/password/edit")
+    end
+
+    it "omits the header when the value is not a String" do
+      enable!
+      request = capture_request_via(env.merge("HTTP_REFERER" => Object.new))
+      expect(request["headers"]).not_to have_key("Referer")
+      expect(request["headers"]).to include("Accept" => "text/html")
+    end
+
+    it "leaves the other allowed headers unchanged" do
+      enable!(request_header_allowlist: %w[Accept Referer X-Origin-Page])
+      request = capture_request_via(env.merge("HTTP_REFERER" => reset_referer,
+                                              "HTTP_X_ORIGIN_PAGE" => "https://app.test/a?b=c"))
+      expect(request["headers"]["X-Origin-Page"]).to eq("https://app.test/a?b=c")
+    end
+
+    [ false, true ].each do |send_pii|
+      it "the event after a password-reset link never carries the token (send_pii: #{send_pii})" do
+        enable!(send_pii: send_pii)
+        url = "https://closeyour.it/api/v1/projects/proj-1/events"
+        stub_request(:post, url)
+        app = ->(_e) { raise "kaboom" }
+        reset_env = env.merge("REQUEST_METHOD" => "PUT", "PATH_INFO" => "/users/password",
+                              "QUERY_STRING" => "", "HTTP_REFERER" => reset_referer)
+
+        stack = described_class.new(CloseYourIt::Rails::CaptureExceptions.new(app))
+        expect { stack.call(reset_env) }.to raise_error(RuntimeError, "kaboom")
+
+        expect(WebMock).to have_requested(:post, url).with { |req|
+          !req.body.include?(reset_token) && !req.body.include?(reset_fragment) &&
+            JSON.parse(req.body).dig("request", "headers", "Referer") == "https://app.test/users/password/edit"
+        }
+      end
+    end
+  end
+
   describe "request body (request.data, extracted lazily when the error happens)" do
     let(:post_env) do
       body = "name=Anna&password=hunter2"

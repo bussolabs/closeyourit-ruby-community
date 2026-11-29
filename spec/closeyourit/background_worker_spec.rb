@@ -50,10 +50,10 @@ RSpec.describe CloseYourIt::BackgroundWorker do
   end
 
   # CYRB-24 R1 — the end-of-life drain waited a fixed 1s, while a single POST can last up to
-  # (OPEN+READ) × (1 + MAX_REDIRECTS) = 15s: the last batch was abandoned and the counters
-  # reported dropped: 0.
+  # (OPEN+WRITE+READ) × (1 + MAX_REDIRECTS) = 24s (CYRB-41): the last batch was abandoned and the
+  # counters reported dropped: 0.
   describe "#shutdown — end-of-life drain (CYRB-24)" do
-    it "waits by default for the duration cap of one POST, not one second" do
+    it "waits by default for the duration cap of one attempt, not one second" do
       worker = described_class.new(threads: 1, max_queue: 5)
       allow(worker.executor).to receive(:wait_for_termination).and_return(true)
 
@@ -61,7 +61,11 @@ RSpec.describe CloseYourIt::BackgroundWorker do
 
       expect(worker.executor).to have_received(:wait_for_termination)
         .with(CloseYourIt::Transport::MAX_REQUEST_SECONDS)
-      expect(CloseYourIt::Transport::MAX_REQUEST_SECONDS).to be >= 15
+      expect(CloseYourIt::Transport::MAX_REQUEST_SECONDS).to eq(24)
+    end
+
+    it "uses the same cap as the configured default shutdown_timeout (CYRB-41)" do
+      expect(CloseYourIt::Configuration.new.shutdown_timeout).to eq(CloseYourIt::Transport::MAX_REQUEST_SECONDS)
     end
 
     it "accepts an explicit timeout" do

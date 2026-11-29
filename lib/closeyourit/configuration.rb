@@ -97,7 +97,8 @@ module CloseYourIt
       @async_threads               = default_threads
       @background_worker_max_queue  = 30
       # How long to wait, on process exit, for in-flight sends to complete. Default: the duration cap
-      # of ONE POST, so the last batch is not abandoned halfway (CYRB-24). Retries do not lengthen it:
+      # of ONE attempt, guaranteed by the attempt clock (24s, CYRB-41), so the last batch is not
+      # abandoned halfway (CYRB-24). Retries do not lengthen it:
       # on exit a pending retry wait is interrupted and no new attempt starts (CYRB-44).
       # Lower it if process exit must be faster than delivery.
       @shutdown_timeout = Transport::MAX_REQUEST_SECONDS

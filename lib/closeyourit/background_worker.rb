@@ -37,8 +37,8 @@ module CloseYourIt
       @executor.is_a?(Concurrent::ImmediateExecutor)
     end
 
-    # Drains the queue waiting up to `timeout` seconds. The default is the duration cap of ONE POST
-    # (Transport::MAX_REQUEST_SECONDS): waiting less abandons still healthy sends, which is what
+    # Drains the queue waiting up to `timeout` seconds. The default is the duration cap of ONE attempt
+    # (Transport::MAX_REQUEST_SECONDS, enforced by the attempt clock since CYRB-41): waiting less abandons still healthy sends, which is what
     # happened with the old fixed one second (CYRB-24). Retries do not stretch it: Client#shutdown
     # stops them first (CYRB-44). If the drain expires, the tasks left in the
     # queue are lost: count them as `dropped`, otherwise the end-of-life snapshot reports zero losses.
