@@ -9,7 +9,7 @@ group :development, :test do
   gem "sidekiq", "8.1.7"
   gem "rake", "~> 13.0"
   gem "rspec", "~> 3.13"
-  gem "webmock", "~> 3.24"
+  gem "webmock", "~> 4.1"
   gem "simplecov", "~> 1.1", require: false
   gem "rubocop-rails-omakase", require: false
   gem "bundler-audit", "~> 0.9", require: false
