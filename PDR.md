@@ -153,6 +153,13 @@ del backend. Master switch `send_pii` (default **false**).
 - **`filter_parameters`**: la Railtie unisce `Rails.application.config.filter_parameters` (stringhe, simboli, regexp; i proc sono scartati) dopo i config initializers, così `CloseYourIt.init` non li perde.
 - **`before_send`** (Proc): ultima chance sul payload scrubato; ritorna payload o `nil`.
 - **`scrub_message_patterns`**: Regexp su `exception.value`.
+- **Testo libero** (`scrub_message`: messaggi d'errore, log, argomenti dei metodi lenti), di serie
+  (CYRB-42): ripara UTF-8, toglie il carattere nullo, applica `scrub_message_patterns`, poi header
+  sensibili, valori strutturati, credenziali, coppie con `=` o `:` ed email.
+  Conserva il formato delle credenziali CYRB-23; le differenze rispetto a Python e Rails sono
+  documentate nel README e nelle prove `contracts/scrubbing/v1`. In più del backend redige il
+  valore sotto una chiave sensibile nelle forme di `Hash#inspect` (`{password: "…"}`,
+  `{"password" => "…"}`, `{:password=>"…"}`): può solo nascondere di più.
 
 ### 9.3 Trasporto sicuro
 

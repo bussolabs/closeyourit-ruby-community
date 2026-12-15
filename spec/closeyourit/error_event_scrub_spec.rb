@@ -1,6 +1,25 @@
 # frozen_string_literal: true
 
 RSpec.describe "ErrorEvent — message scrubbing" do
+  it "sends no punctuation-separated fragment of an unquoted password" do
+    CloseYourIt.init do |c|
+      c.endpoint_url = "https://closeyour.it"
+      c.token = "tok"
+      c.project_id = "proj-1"
+      c.async_threads = 0
+    end
+    url = "https://closeyour.it/api/v1/projects/proj-1/events"
+    stub_request(:post, url)
+    CloseYourIt.capture_exception(RuntimeError.new(%q(password=head;middle,tail"end order_id=42)))
+
+    expect(WebMock).to(have_requested(:post, url).with do |req|
+      JSON.parse(req.body).dig("exception", "values").last["value"] == "password=[FILTERED] order_id=42" &&
+        %w[head middle tail].none? { |fragment| req.body.include?(fragment) }
+    end)
+  ensure
+    CloseYourIt.clear_scope
+  end
+
   it "redacts the value (in exception.values) according to scrub_message_patterns" do
     config = CloseYourIt::Configuration.new
     config.scrub_message_patterns = [ /token=\w+/ ]
@@ -33,6 +52,29 @@ RSpec.describe "ErrorEvent — message scrubbing" do
 
     expect(value).to eq("401 from the provider (Authorization: Bearer [FILTERED])")
     expect(value).not_to include("cyi_placeholder_0123456789")
+  end
+
+  # CYRB-42 — AC-1: a password written in the message of an error never leaves the application.
+  it "sends only the placeholder for a password written in the error message" do
+    CloseYourIt.init do |c|
+      c.endpoint_url = "https://closeyour.it"
+      c.token = "tok"
+      c.project_id = "proj-1"
+      c.async_threads = 0
+    end
+    url = "https://closeyour.it/api/v1/projects/proj-1/events"
+    stub_request(:post, url)
+
+    password = "synthetic-password"
+    CloseYourIt.capture_exception(RuntimeError.new("login failed for mario password=#{password}"))
+
+    expect(WebMock).to(have_requested(:post, url).with do |req|
+      body = JSON.parse(req.body)
+      body.dig("exception", "values").last["value"] == "login failed for mario password=[FILTERED]" &&
+        !req.body.include?(password)
+    end)
+  ensure
+    CloseYourIt.clear_scope
   end
 
   # CYRB-32 — corrupted characters in tags, extra or the exception message must not block the send:

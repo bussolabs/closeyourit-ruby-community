@@ -35,6 +35,27 @@ RSpec.describe "CloseYourIt.capture_message" do
     expect(WebMock).to have_requested(:post, url).with { |req| JSON.parse(req.body)["level"] == "info" }
   end
 
+  it "sends no punctuation-separated fragment of an unquoted password" do
+    enable!
+    stub_request(:post, url)
+    CloseYourIt.capture_message(%q(password=head;middle,tail"end order_id=42))
+    expect(WebMock).to have_requested(:post, url).with { |req|
+      JSON.parse(req.body).dig("message", "formatted") == "password=[FILTERED] order_id=42" &&
+        %w[head middle tail].none? { |fragment| req.body.include?(fragment) }
+    }
+  end
+
+  it "removes complete sensitive values before sending without custom configuration" do
+    enable!
+    stub_request(:post, url)
+    CloseYourIt.capture_message(%q('password'="private words" api_key: fake-key mail person@example.test order_id=42))
+    expect(WebMock).to have_requested(:post, url).with { |req|
+      JSON.parse(req.body).dig("message", "formatted") ==
+        %q('password'="[FILTERED]" api_key: [FILTERED] mail [FILTERED] order_id=42) &&
+        [ "private", "words", "fake-key", "person@example.test" ].none? { |secret| req.body.include?(secret) }
+    }
+  end
+
   it "scrubs message.formatted with scrub_message_patterns (PII parity with exception.message)" do
     enable!(scrub_message_patterns: [ /hunter2/ ])
     stub_request(:post, url)

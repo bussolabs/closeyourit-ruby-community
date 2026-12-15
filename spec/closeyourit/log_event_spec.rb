@@ -14,6 +14,22 @@ RSpec.describe CloseYourIt::LogEvent do
 
   after { CloseYourIt.clear_scope }
 
+  it "removes every unquoted secret fragment from the outgoing payload" do
+    event = described_class.new(%q(password=head;middle,tail"end order_id=42),
+                                level: :info, attributes: {}, configuration: config)
+    payload = event.to_h
+    expect(payload["message"]).to eq("password=[FILTERED] order_id=42")
+    expect(JSON.generate(payload)).not_to include("head", "middle", "tail")
+  end
+
+  it "removes sensitive values from the outgoing log payload without custom patterns" do
+    event = described_class.new("pass\0word: fake-secret 'token'='private words' mail person@example.test order_id=42",
+                                level: :info, attributes: {}, configuration: config)
+    payload = event.to_h
+    expect(payload["message"]).to eq("password: [FILTERED] 'token'='[FILTERED]' mail [FILTERED] order_id=42")
+    expect(JSON.generate(payload)).not_to include("fake-secret", "private", "words", "person@example.test")
+  end
+
   it "produces the log payload with all fields" do
     event = described_class.new("hello", level: :warning, attributes: { user_id: 9 },
                                 logger: "system", configuration: config)

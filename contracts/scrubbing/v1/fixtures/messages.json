@@ -1,0 +1,133 @@
+{
+  "contract": "closeyourit-scrubbing",
+  "version": 1,
+  "placeholder": "[FILTERED]",
+  "cases": [
+    {
+      "name": "assignment-password",
+      "rule": "inline_assignment",
+      "input": "login failed password=hunter2 for mario",
+      "expected": "login failed password=[FILTERED] for mario"
+    },
+    {
+      "name": "assignment-query-pair",
+      "rule": "inline_assignment",
+      "input": "retry with api_key=abc123&page=2",
+      "expected": "retry with api_key=[FILTERED]&page=2"
+    },
+    {
+      "name": "assignment-query-inside-harmless-key",
+      "rule": "inline_assignment",
+      "input": "callback url=https://shop.test/a?token=abc123 done",
+      "expected": "callback url=https://shop.test/a?token=[FILTERED] done"
+    },
+    {
+      "name": "assignment-key-with-separators",
+      "rule": "inline_assignment",
+      "input": "user.e-mail=mario user_session=s3ss10n",
+      "expected": "user.e-mail=[FILTERED] user_session=[FILTERED]"
+    },
+    {
+      "name": "assignment-substring-over-redaction",
+      "rule": "inline_assignment",
+      "input": "company=Acme",
+      "expected": "company=[FILTERED]"
+    },
+    {
+      "name": "assignment-harmless-key",
+      "rule": "inline_assignment",
+      "input": "order_id=12345 status=shipped",
+      "expected": "order_id=12345 status=shipped"
+    },
+    {
+      "name": "quoted-string",
+      "rule": "quoted_value",
+      "input": "payload {\"password\": \"hunter2\", \"name\": \"Mario\"}",
+      "expected": "payload {\"password\": \"[FILTERED]\", \"name\": \"Mario\"}"
+    },
+    {
+      "name": "quoted-block",
+      "rule": "quoted_value",
+      "input": "body {\"token\": {\"value\": \"abc\", \"exp\": 3}, \"ok\": true}",
+      "expected": "body {\"token\": \"[FILTERED]\", \"ok\": true}"
+    },
+    {
+      "name": "quoted-list",
+      "rule": "quoted_value",
+      "input": "items {\"cards\": [\"4111\", \"4222\"], \"count\": 2}",
+      "expected": "items {\"cards\": \"[FILTERED]\", \"count\": 2}"
+    },
+    {
+      "name": "quoted-inside-harmless-block",
+      "rule": "quoted_value",
+      "input": "{\"user\": {\"name\": \"Mario\", \"secret\": \"x1\"}}",
+      "expected": "{\"user\": {\"name\": \"Mario\", \"secret\": \"[FILTERED]\"}}"
+    },
+    {
+      "name": "quoted-escaped-inside-string",
+      "rule": "quoted_value",
+      "input": "raw=\"{\\\"password\\\":\\\"hunter2\\\",\\\"id\\\":7}\"",
+      "expected": "raw=\"{\\\"password\\\":\\\"[FILTERED]\\\",\\\"id\\\":7}\""
+    },
+    {
+      "name": "quoted-unicode-escaped-key",
+      "rule": "quoted_value",
+      "input": "{\"to\\u006ben\": \"abc\"}",
+      "expected": "{\"to\\u006ben\": \"[FILTERED]\"}"
+    },
+    {
+      "name": "quoted-number-and-null-stay",
+      "rule": "quoted_value",
+      "input": "{\"pin\": 1234, \"secret\": null, \"session\": false}",
+      "expected": "{\"pin\": 1234, \"secret\": null, \"session\": false}"
+    },
+    {
+      "name": "quoted-truncated-value",
+      "rule": "quoted_value",
+      "input": "body {\"password\": \"hunter2 and the rest was cut",
+      "expected": "body {\"password\": \"[FILTERED]\""
+    },
+    {
+      "name": "header-authorization-whole-line",
+      "rule": "header_in_text",
+      "input": "401 on GET /me\nAuthorization: Bearer abc.def-123\nAccept: */*",
+      "expected": "401 on GET /me\nAuthorization: [FILTERED]\nAccept: */*"
+    },
+    {
+      "name": "header-cookie",
+      "rule": "header_in_text",
+      "input": "Cookie: sid=abc; theme=dark",
+      "expected": "Cookie: [FILTERED]"
+    },
+    {
+      "name": "header-forwarded-for",
+      "rule": "header_in_text",
+      "input": "x-forwarded-for: 10.0.0.1, 10.0.0.2",
+      "expected": "x-forwarded-for: [FILTERED]"
+    },
+    {
+      "name": "email",
+      "rule": "email_in_text",
+      "input": "mail to mario.rossi+shop@example.co.uk bounced",
+      "expected": "mail to [FILTERED] bounced"
+    },
+    {
+      "name": "email-systemd-unit-stays",
+      "rule": "email_in_text",
+      "input": "Started getty@tty1.service on boot",
+      "expected": "Started getty@tty1.service on boot"
+    },
+    {
+      "name": "email-machine-address-stays",
+      "rule": "email_in_text",
+      "input": "ssh root@10.0.0.9 refused",
+      "expected": "ssh root@10.0.0.9 refused"
+    },
+    {
+      "name": "no-sensitive-data",
+      "rule": "none",
+      "input": "Order 42 shipped to the warehouse",
+      "expected": "Order 42 shipped to the warehouse"
+    }
+  ]
+}

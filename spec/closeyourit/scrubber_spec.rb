@@ -331,11 +331,10 @@ RSpec.describe CloseYourIt::Scrubber do
     # CYRB-23: BUILT-IN redaction rule for authentication schemes. Before this ticket
     # `scrub_message` applied only the user-configured patterns (default `[]`) → an
     # `Authorization: Bearer <token>` ending up in an exception message was sent in clear.
-    # Chosen shape (once for all SDKs): key and scheme stay readable, ONLY the credential
-    # disappears → `Authorization: Bearer [FILTERED]`.
+    # CYRB-42 preserves the original credential format even when the backend differs.
     # The tokens below are placeholders: no real credentials in tests.
     describe "built-in redaction of authentication schemes (CYRB-23)" do
-      it "redacts the value of an Authorization header inside a free message" do
+      it "redacts an Authorization credential while preserving the surrounding message" do
         out = scrubber.scrub_message("401 on GET /me (Authorization: Bearer cyi_placeholder_0123456789)")
         expect(out).to eq("401 on GET /me (Authorization: Bearer [FILTERED])")
       end
@@ -347,7 +346,7 @@ RSpec.describe CloseYourIt::Scrubber do
 
       it "redacts a JWT (dots and dashes in the token68)" do
         out = scrubber.scrub_message("Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFjZWhvbGRlciJ9.sig-0123")
-        expect(out).to eq("Bearer [FILTERED]")
+        expect(out).to eq("Bearer [FILTERED:jwt]")
       end
 
       it "redacts Basic (padded base64) and Token" do
@@ -399,7 +398,7 @@ RSpec.describe CloseYourIt::Scrubber do
 
       it "redacts the value inside a JSON fragment pasted into the message too" do
         out = scrubber.scrub_message('request rejected: {"authorization": "Bearer cyi_placeholder_0123"}')
-        expect(out).to eq('request rejected: {"authorization": [FILTERED]}')
+        expect(out).to eq('request rejected: {"authorization": "[FILTERED]"}')
       end
 
       it "redacts a long lowercase-only token (not prose: no word is that long)" do
@@ -421,8 +420,202 @@ RSpec.describe CloseYourIt::Scrubber do
 
       it "adds up with the user's scrub_message_patterns (Scenario 2)" do
         out = scrubber(scrub_message_patterns: [ /secret-\d+/ ])
-              .scrub_message("Authorization: Bearer cyi_placeholder_0123456789 and secret-123")
-        expect(out).to eq("Authorization: Bearer [FILTERED] and [FILTERED]")
+              .scrub_message("Authorization: Bearer cyi_placeholder_0123456789\nretry with Bearer cyi_placeholder_9876 and secret-123")
+        expect(out).to eq("Authorization: Bearer [FILTERED]\nretry with Bearer [FILTERED] and [FILTERED]")
+      end
+    end
+
+    # CYRB-42 — the backend's four forms (header, quoted value, key=value, email), in its order.
+    # The shared examples in contracts/scrubbing/v1 are checked by scrubbing_contract_spec.rb;
+    # these cover the acceptance criteria and what the Ruby SDK keeps on top of the backend.
+    describe "backend rules for free text (CYRB-42)" do
+      it "redacts mixed separators, quoted names and complete escaped values repeatedly" do
+        cases = {
+          'PASSWORD: fake-secret order_id: 42' => 'PASSWORD: [FILTERED] order_id: 42',
+          %q('password'='two words' "api_key" = "say \"hello\" now" order_id=42) =>
+            %q('password'='[FILTERED]' "api_key" = "[FILTERED]" order_id=42),
+          %q(password="unfinished private words) => 'password="[FILTERED]"',
+          %q(password='unfinished private words) => "password='[FILTERED]'",
+          "password=\"private words\\" => 'password="[FILTERED]"',
+          '"pin": [FILTERED]' => '"pin": [FILTERED]',
+          "pass\0word: fake-secret token=second-secret mail a@example.test" =>
+            "password: [FILTERED] token=[FILTERED] mail [FILTERED]"
+        }
+        cases.each do |input, expected|
+          expect(scrubber.scrub_message(input)).to eq(expected)
+          expect(scrubber.scrub_message(expected)).to eq(expected)
+        end
+      end
+
+      it "repairs encoding and removes NUL before custom and built-in rules" do
+        input = "\xFF pass\0word=private-value token=other-value".b
+        expect(scrubber(scrub_message_patterns: [ /password=private-value/ ]).scrub_message(input))
+          .to eq("\uFFFD [FILTERED] token=[FILTERED]")
+      end
+
+      it "redacts the value of a sensitive key=value pair, keeping the key (AC-2)" do
+        expect(scrubber.scrub_message("login failed password=hunter2 for mario"))
+          .to eq("login failed password=[FILTERED] for mario")
+        expect(scrubber.scrub_message("GET /cb?api_key=abc123&page=2")).to eq("GET /cb?api_key=[FILTERED]&page=2")
+        expect(scrubber.scrub_message("user_email=mario@example.com")).to eq("user_email=[FILTERED]")
+      end
+
+      it "redacts a sensitive query carried by a harmless key" do
+        expect(scrubber.scrub_message("redirect url=https://shop.test/a?token=abc123"))
+          .to eq("redirect url=https://shop.test/a?token=[FILTERED]")
+      end
+
+      it "keeps the value of a harmless key, like an order number (AC-8)" do
+        message = "order_id=12345 status=shipped total=19.90"
+        expect(scrubber.scrub_message(message)).to eq(message)
+      end
+
+      it "redacts the value under a quoted sensitive key: string, block and list (AC-3)" do
+        out = scrubber.scrub_message(
+          'payload {"password": "hunter2", "token": {"value": "abc"}, "cards": ["4111"], "name": "Mario"}'
+        )
+        expect(out).to eq(
+          'payload {"password": "[FILTERED]", "token": "[FILTERED]", "cards": "[FILTERED]", "name": "Mario"}'
+        )
+      end
+
+      it "redacts quoted data escaped inside another string, and keys written with Unicode escapes (AC-3)" do
+        expect(scrubber.scrub_message('raw="{\"password\":\"hunter2\"}"')).to eq('raw="{\"password\":\"[FILTERED]\"}"')
+        expect(scrubber.scrub_message('{"password": "hunter2"}')).to eq('{"password": "[FILTERED]"}')
+      end
+
+      it "redacts scalar values under sensitive keys too" do
+        message = '{"pin": 1234, "secret": null, "session": false}'
+        expect(scrubber.scrub_message(message)).to eq('{"pin": [FILTERED] "secret": [FILTERED] "session": [FILTERED]')
+      end
+
+      it "redacts a quoted value that never closes up to the end of the text" do
+        expect(scrubber.scrub_message('{"password": "hunter2 cut')).to eq('{"password": "[FILTERED]"')
+      end
+
+      it "redacts the whole line of a cookie or forwarded-for header" do
+        expect(scrubber.scrub_message("Cookie: sid=abc; theme=dark\nnext")).to eq("Cookie: [FILTERED]\nnext")
+        expect(scrubber.scrub_message("X-Forwarded-For: 10.0.0.1, 10.0.0.2")).to eq("X-Forwarded-For: [FILTERED]")
+      end
+
+      it "redacts a full email address (AC-5)" do
+        out = scrubber.scrub_message("mail to mario.rossi+shop@example.co.uk bounced")
+        expect(out).to eq("mail to [FILTERED] bounced")
+        expect(out).not_to include("example.co.uk")
+      end
+
+      it "keeps systemd units and machine addresses that look like an email" do
+        [ "Started getty@tty1.service", "ssh root@10.0.0.9 refused" ].each do |message|
+          expect(scrubber.scrub_message(message)).to eq(message)
+        end
+      end
+
+      it "removes the NUL character, so a key split by it is still recognized (AC-6)" do
+        out = scrubber.scrub_message("pass\u0000word=hunter2 ok\u0000")
+        expect(out).to eq("password=[FILTERED] ok")
+        expect(out).not_to include("\u0000")
+      end
+
+      it "preserves ordinary words and exception namespaces in prose (R-1)" do
+        [ "Passed: 42 tests", "Spinner: x", "Company: Acme", "discard: true", "company=Acme",
+          "Password::Invalid", "MyApp::Password::Invalid", 'Passed: "42 tests"',
+          'Spinner: ["x"]', 'Company => "Acme"' ].each do |message|
+          expect(scrubber.scrub_message(message)).to eq(message)
+        end
+      end
+
+      it "recognizes sensitive name components and common password aliases" do
+        %w[password passwd pass_code passkey passphrase user_password userPassword api-key user.e-mail].each do |key|
+          expect(scrubber.scrub_message("#{key}=fake-value")).to eq("#{key}=[FILTERED]")
+        end
+      end
+
+      it "redacts complete unquoted secrets containing punctuation (R-3)" do
+        [ "hun;ter2", "ab,cd", 'ab"cd', "ab'cd", "ab)cd", "ab]cd", "ab}cd" ].each do |secret|
+          [ "password=", "password: ", '"password"=', "'password'=" ].each do |prefix|
+            expected = "#{prefix}[FILTERED] order_id=42"
+            expect(scrubber.scrub_message("#{prefix}#{secret} order_id=42")).to eq(expected)
+            expect(scrubber.scrub_message(expected)).to eq(expected)
+          end
+        end
+      end
+
+      it "honors custom filter_parameters in key=value and quoted keys" do
+        out = scrubber(filter_parameters: [ "badge" ]).scrub_message('badge=1234 {"user_badge": "77"}')
+        expect(out).to eq('badge=[FILTERED] {"user_badge": "[FILTERED]"}')
+      end
+
+      # Compatibility: the CYRB-23 rules stay on top of the backend's and can only hide more.
+      it "keeps redacting the token after the scheme of authorization=Bearer" do
+        out = scrubber.scrub_message("authorization=Bearer cyi_placeholder_0123456789")
+        expect(out).not_to include("cyi_placeholder_0123456789")
+        expect(out).to eq("authorization=Bearer [FILTERED]")
+      end
+
+      it "keeps redacting a non-canonical authorization key and the bare scheme" do
+        expect(scrubber.scrub_message("authorization_header: Bearer cyi_placeholder_0123456789"))
+          .to eq("authorization_header: Bearer [FILTERED]")
+        expect(scrubber.scrub_message("retry with Bearer cyi_placeholder_0123456789"))
+          .to eq("retry with Bearer [FILTERED]")
+      end
+
+      it "lets a user pattern that includes the key keep matching" do
+        expect(scrubber(scrub_message_patterns: [ /token=\w+/ ]).scrub_message("auth failed token=abc123"))
+          .to eq("auth failed [FILTERED]")
+      end
+
+      it "scrubs a 100000 character message without separators in less than a second (AC-7)" do
+        [ "a" * 100_000, "a." * 50_000, "#{'a+' * 50_000}@b", %("#{'a' * 99_999}), %({"password": "#{'a' * 99_980}) ]
+          .each do |message|
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            scrubber.scrub_message(message)
+            expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+          end
+      end
+
+      # A long run of backslashes before a quoted key: with a backreference in the key pattern each
+      # start inside the run backtracked across the whole run (quadratic).
+      it "scrubs a long run of backslashes before a quoted key in less than a second (R-3)" do
+        [ %(#{'\\' * 100_000}"a": ), %(#{'\\' * 100_000}"password": "x"), %(#{'\\"a' * 33_000}), %("a#{'\\' * 100_000}") ]
+          .each do |message|
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            scrubber.scrub_message(message)
+            expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+          end
+      end
+
+      it "matches a quoted key only with as many backslashes as its closing quote, like the backend" do
+        expect(scrubber.scrub_message('x\\\\\\"password\\": \\"v\\"')).to eq('x\\\\\\"password\\": \\"[FILTERED]\\"')
+        expect(scrubber.scrub_message('\\\\"password\\\\": \\\\"v\\\\"')).to eq('\\\\"password\\\\": \\\\"[FILTERED]\\\\"')
+        expect(scrubber.scrub_message('"password\\": "v"')).to eq('"password\\": "v"')
+      end
+
+      # Ruby SDK on top of the backend: the Hash#inspect forms, the structured data a Ruby message
+      # carries most often (slow-method arguments, `raise "bad params #{params.inspect}"`).
+      it "redacts the value under a sensitive key of Hash#inspect, in every Ruby form (AC-3)" do
+        expect(scrubber.scrub_message('bad params {password: "hunter2", name: "Mario"}'))
+          .to eq('bad params {password: "[FILTERED]", name: "Mario"}')
+        expect(scrubber.scrub_message('{"password" => "hunter2", "api_key" => ["a", "b"], "order_id" => 7}'))
+          .to eq('{"password" => "[FILTERED]", "api_key" => "[FILTERED]", "order_id" => 7}')
+        expect(scrubber.scrub_message('{:token=>{value: "abc"}, :name=>"Mario"}'))
+          .to eq('{:token=>"[FILTERED]", :name=>"Mario"}')
+        expect(scrubber.scrub_message('{password: "say \\"hi\\" now", pin: 1234}'))
+          .to eq('{password: "[FILTERED]", pin: [FILTERED]')
+      end
+
+      it "keeps a harmless Hash#inspect untouched and redacts it idempotently" do
+        message = '{order_id: 12345, status: "shipped"}'
+        expect(scrubber.scrub_message(message)).to eq(message)
+        redacted = scrubber.scrub_message('{password: "hunter2"}')
+        expect(scrubber.scrub_message(redacted)).to eq(redacted)
+      end
+
+      it "scrubs a long message made of keys in less than a second (R-3)" do
+        [ "a: " * 33_000, ":a=>" * 25_000, '"a" => ' * 14_000, %(password: "#{'a' * 99_980}), '"a": 1, ' * 12_500 ].each do |message|
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          scrubber.scrub_message(message)
+          expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1.0
+        end
       end
     end
   end

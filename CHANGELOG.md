@@ -7,6 +7,22 @@ e il progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-15
+
+### Fixed
+
+- Nei messaggi, le credenziali riconoscibili e le password negli URL vengono oscurate indicando il tipo. I percorsi personali iniziano con ~. Oltre 65.536 byte viene oscurato tutto il testo (CYRA-1142).
+
+## [0.18.2] - 2026-11-30
+
+### Corretto
+
+- **I dati sensibili scritti nel testo vengono oscurati prima dell'invio.** Errori, messaggi e log nascondono email e valori sensibili con `=` o `:`, anche fra virgolette o con spazi. I caratteri nulli vengono rimossi; sono protetti anche gli argomenti dei metodi lenti. (CYRB-42)
+
+### Modificato
+
+- **Le regole personalizzate precedono quelle automatiche.** In JSON i valori di autorizzazione conservano le virgolette e perdono anche lo schema. Le intestazioni libere mantengono il formato precedente. I nomi comuni restano leggibili; nei valori senza virgolette viene nascosta anche la punteggiatura interna. (CYRB-42)
+
 ## [0.18.1] - 2026-11-29
 
 ### Corretto
