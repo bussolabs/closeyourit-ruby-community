@@ -49,24 +49,36 @@ module CloseYourIt
       clear
     end
 
+    # user/tags/contexts take key-value pairs only (see #key_value_pairs): an empty value saves
+    # nothing, a value of another type is dropped with a warning. Before, `set_user(nil)` from a
+    # visitor who is not logged in raised into the app (CYRB-39).
     def set_user(attributes)
+      attributes = key_value_pairs(attributes, "set_user")
+      return nil if attributes.nil?
+
       @user.merge!(stringify_keys(attributes))
     end
 
     def set_tag(key, value)
-      @tags[key.to_s] = value
+      @tags[Scrubber.text(key)] = value
     end
 
     def set_tags(attributes)
+      attributes = key_value_pairs(attributes, "set_tags")
+      return nil if attributes.nil?
+
       attributes.each { |key, value| set_tag(key, value) }
     end
 
     def set_context(key, attributes)
-      @contexts[key.to_s] = stringify_keys(attributes)
+      attributes = key_value_pairs(attributes, "set_context")
+      return nil if attributes.nil?
+
+      @contexts[Scrubber.text(key)] = stringify_keys(attributes)
     end
 
     def set_extra(key, value)
-      @extra[key.to_s] = value
+      @extra[Scrubber.text(key)] = value
     end
 
     def add_breadcrumb(breadcrumb)
@@ -151,12 +163,14 @@ module CloseYourIt
     end
 
     # `user.id` always; email/ip_address/username only with `send_pii` (the backend strips them
-    # anyway — defense in depth).
+    # anyway — defense in depth). Not redacted (the email is the point of `send_pii`) but sanitized:
+    # a user that contains itself or carries binary text no longer loses the whole event (CYRB-39).
     def serialize_user
       return nil if @user.empty?
-      return @user if CloseYourIt.configuration.send_pii
 
-      presence(@user.slice("id"))
+      config = CloseYourIt.configuration
+      user = config.send_pii ? @user : presence(@user.slice("id"))
+      user && Scrubber.new(config).sanitize(user)
     end
 
     def breadcrumbs_payload
@@ -170,7 +184,25 @@ module CloseYourIt
     end
 
     def stringify_keys(attributes)
-      attributes.each_with_object({}) { |(key, value), acc| acc[key.to_s] = value }
+      attributes.each_with_object({}) { |(key, value), acc| acc[Scrubber.text(key)] = value }
+    end
+
+    # The Hash to save, or nil when there is nothing to save. nil and empty values are ignored
+    # silently (a visitor who is not logged in has no user); any other type is dropped with a
+    # warning on the internal logger, so a wrong integration stays visible in the console. A
+    # Hash-like object (`to_hash`, e.g. permitted ActionController::Parameters) is accepted: it is
+    # what `set_user(params[:user])` passed before, and it worked.
+    def key_value_pairs(attributes, method)
+      return nil if attributes.nil?
+
+      hash = attributes.to_hash if attributes.respond_to?(:to_hash)
+      unless hash.is_a?(Hash)
+        CloseYourIt.internal_log(:warn,
+          "CloseYourIt #{method}: expected a Hash, got #{attributes.class}: value ignored"
+        )
+        return nil
+      end
+      hash.empty? ? nil : hash
     end
   end
 end

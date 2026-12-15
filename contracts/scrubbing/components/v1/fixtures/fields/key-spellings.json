@@ -1,0 +1,16 @@
+{
+  "input": {
+    "authToken": "token-1",
+    "X-Api-Key": "key-1",
+    "Set-Cookie": "sid=1",
+    "e-mail": "ada@example.com",
+    "order_id": 42
+  },
+  "expected": {
+    "authToken": "[FILTERED]",
+    "X-Api-Key": "[FILTERED]",
+    "Set-Cookie": "[FILTERED]",
+    "e-mail": "[FILTERED]",
+    "order_id": 42
+  }
+}

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "json"
+require_relative "payload_budget"
 
 module CloseYourIt
   # Combines Transport + BackgroundWorker: applies `before_send` and dispatches
@@ -10,6 +10,7 @@ module CloseYourIt
     # (413 R413-LOG-002) dropping the WHOLE request — and the buffer has already been drained → lost
     # logs. Must stay ≤ the server limit (backend LOGS_MAX_BATCH = 1000). See #flush_logs.
     LOGS_MAX_BATCH = 1000
+    USAGE_MAX_SYMBOLS = 5000 # Api::V1::UsagesController::MAX_SYMBOLS_PER_FLUSH
 
     def initialize(configuration)
       @configuration = configuration
@@ -32,6 +33,7 @@ module CloseYourIt
         return nil
       end
 
+      payload, = PayloadBudget.measure(payload)
       path = event.ingest_path(@configuration.project_id)
       accepted = @worker.perform { @transport.send_event(payload, path: path) }
       if accepted
@@ -52,24 +54,22 @@ module CloseYourIt
 
     # Sends a batch of logs as an ARRAY to /logs (the endpoint accepts a single item or an array).
     # before_send is applied to each payload; dropped ones (nil) are not sent. Payloads beyond
-    # LOGS_MAX_BATCH are split into several sequential POSTs (one chunk = one POST), so a large flush
-    # is not rejected as a whole by the backend and lost — see R3 / LOGS_MAX_BATCH. A flush within
-    # the limit stays a single POST.
+    # LOGS_MAX_BATCH or the JSON byte limit are split into separate POSTs without reordering entries.
     def flush_logs(events)
       return nil if events.nil? || events.empty?
 
-      payloads = events.filter_map { |event| build_log_payload(event) }
-      return nil if payloads.empty?
+      entries = events.filter_map { |event| build_log_payload(event) }
+      return nil if entries.empty?
 
       path = events.first.ingest_path(@configuration.project_id)
-      payloads.each_slice(LOGS_MAX_BATCH) do |chunk|
+      PayloadBudget.each_batch(entries, LOGS_MAX_BATCH) do |chunk|
         accepted = @worker.perform { @transport.send_event(chunk, path: path) }
         next unless accepted
 
         CloseYourIt.stats.increment(:enqueued)
         CloseYourIt.notify_diagnostic(:enqueue, path: path, batch: chunk.size)
       end
-      payloads
+      entries.map(&:first)
     end
 
     # CYSK-29 — the usage telemetry flush: ONE POST per window, a payload free of user data by
@@ -80,11 +80,12 @@ module CloseYourIt
         release: @configuration.release,
         sdk: { name: "closeyourit-ruby", version: CloseYourIt::VERSION },
         window_started_at: window_started_at, window_ended_at: window_ended_at,
-        truncated: truncated, symbols: symbols
+        truncated: truncated || symbols.size > USAGE_MAX_SYMBOLS, symbols: symbols.first(USAGE_MAX_SYMBOLS)
       }
+      payload, = PayloadBudget.measure(payload)
       path = "/api/v1/projects/#{@configuration.project_id}/usages"
       accepted = @worker.perform { @transport.send_event(payload, path: path) }
-      CloseYourIt.notify_diagnostic(:enqueue, path: path, batch: symbols.size) if accepted
+      CloseYourIt.notify_diagnostic(:enqueue, path: path, batch: (payload[:symbols] || payload["symbols"]).size) if accepted
       payload
     end
 
@@ -108,10 +109,8 @@ module CloseYourIt
     def build_log_payload(event)
       payload = event.to_h
       payload = @configuration.before_send.call(payload) if @configuration.before_send
-      unless payload.nil?
-        JSON.generate(payload) # probe only: raises HERE, on this entry alone, not on the whole chunk
-        return payload
-      end
+      # Each entry must fit by itself with the enclosing array brackets.
+      return PayloadBudget.measure(payload, limit: PayloadBudget::MAX_BYTES - 2) unless payload.nil?
 
       # Intentional before_send drop: counted as in #capture_event, otherwise it would silently
       # disappear from the counters (CYRB-12).

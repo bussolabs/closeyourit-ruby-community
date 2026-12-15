@@ -1,0 +1,4 @@
+{
+  "input": "Proxy-Authorization: example-credential-1",
+  "expected": "Proxy-Authorization: [FILTERED]"
+}

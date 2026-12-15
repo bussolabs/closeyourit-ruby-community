@@ -1,0 +1,10 @@
+{
+  "input": {
+    "company_name": "ACME",
+    "shipping": "express"
+  },
+  "expected": {
+    "company_name": "ACME",
+    "shipping": "express"
+  }
+}

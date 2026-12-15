@@ -60,6 +60,12 @@ module CloseYourIt
   CAPTURED_EXCEPTIONS = ObjectSpace::WeakMap.new
   CAPTURED_LOCK = Mutex.new
 
+  # What the guard behind every public entry point absorbs (CYRB-39). SystemStackError is not a
+  # StandardError: a structure nested thousands of levels deep overflows the stack in Ruby's own
+  # walks (`inspect`, `to_s`) as well as in ours, and it must not reach the app either. By the time
+  # the rescue runs the stack is unwound, so logging it is safe.
+  INTERNAL_ERRORS = [ StandardError, SystemStackError ].freeze
+
   # Thread-local flag meaning "already inside the diagnostic hook": it stops a notification emitted
   # INSIDE the hook (or by code it calls) from re-entering and re-running the hook → no
   # self-monitoring loop (CYRB-12). It is per-thread because the stages run on different threads
@@ -84,20 +90,38 @@ module CloseYourIt
     # CYRB-5), so the previous queue is drained predictably with its own config.
     # Idempotent: on the first init (or with no captured events) @client/@log_buffer are nil → no-op.
     def init
+      return nil unless setup_configuration
+
+      yield(@configuration) if block_given?
+      finish_configuration
+    end
+
+    def setup_configuration
       shutdown
       @configuration = Configuration.new
       @client = nil
       @log_buffer = nil
       @usage_registry = nil
       @shutdown_notified = false # new session: :shutdown can be notified again
-      yield(@configuration) if block_given?
+      @configuration
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("init", e)
+    end
+    private :setup_configuration
+
+    def finish_configuration
       @configuration.validate!
       register_shutdown_flush
       @configuration
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("init", e)
     end
+    private :finish_configuration
 
     def configuration
       @configuration ||= Configuration.new
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("configuration", e)
     end
 
     def configured?
@@ -106,6 +130,8 @@ module CloseYourIt
 
     def enabled?
       configuration.enabled?
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("enabled?", e)
     end
 
     # Captures an exception and sends it (fire-and-forget). No-op when disabled, in a hand-typed
@@ -115,10 +141,11 @@ module CloseYourIt
     # re-raises the app's exception: a fault raised in here would replace that exception with the
     # gem's own. So it never raises: a fault is absorbed, logged and counted as a drop (CYRB-35),
     # like Client#capture_event does for the send stage.
-    def capture_exception(exception, handled: false, level: "error", contexts: nil)
+    def capture_exception(exception = nil, handled: false, level: "error", contexts: nil)
       return nil if in_diagnostic?
       return nil unless enabled?
       return nil if console_error?
+      return nil if Hash === exception || Array === exception
       return nil if ignored_exception?(exception)
       return nil unless first_capture?(exception)
       return record_drop(:sampled) unless sampled?
@@ -127,65 +154,96 @@ module CloseYourIt
         exception, configuration: configuration, handled: handled, level: level, contexts: contexts
       )
       client.capture_event(event)
-    rescue StandardError => e
-      internal_log(:error, "CloseYourIt capture_exception: #{e.class}: #{e.message}")
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("capture_exception", e)
       record_drop(:error, error: e.class.name)
     end
 
     # Sends an already built event (slow_query/slow_method).
-    def capture_event(event)
+    def capture_event(event = nil)
       return nil if in_diagnostic?
       return nil unless enabled?
 
+      return nil if Hash === event || Array === event
+
       client.capture_event(event)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("capture_event", e)
     end
 
     # Sends an explicit diagnostic message (not an exception). Subject to sampling + scope.
     #   CloseYourIt.capture_message("cache miss storm", level: "warning")
-    def capture_message(message, level: "info")
+    def capture_message(message = nil, level: "info")
       return nil if in_diagnostic?
       return nil unless enabled?
       return record_drop(:sampled) unless sampled?
 
       event = MessageEvent.new(message, level: level, configuration: configuration)
       client.capture_event(event)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("capture_message", e)
     end
 
     # Times a block and sends a slow_method if it exceeds the threshold.
     #   CloseYourIt.measure("checkout.total") { ... }
-    def measure(label, &block)
+    def measure(label = nil, &block)
+      return nil unless block
+
       Instrumenter.measure(label, &block)
     end
 
     # --- Per-request/job scope (user/tags/extra/contexts) ---
     # They enrich the current event; reset at the end of the request/job by middleware and extensions.
+    # Like every public entry point they never raise into the app: an internal failure is logged
+    # and absorbed (CYRB-39).
 
-    def set_user(attributes)
+    def set_user(attributes = nil)
       Scope.current.set_user(attributes)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("set_user", e)
     end
 
-    def set_tag(key, value)
+    def set_tag(key = nil, value = nil)
       Scope.current.set_tag(key, value)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("set_tag", e)
     end
 
-    def set_tags(attributes)
+    def set_tags(attributes = nil)
       Scope.current.set_tags(attributes)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("set_tags", e)
     end
 
-    def set_context(key, attributes)
+    def set_context(key = nil, attributes = nil)
       Scope.current.set_context(key, attributes)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("set_context", e)
     end
 
-    def set_extra(key, value)
+    def set_extra(key = nil, value = nil)
       Scope.current.set_extra(key, value)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("set_extra", e)
     end
 
+    # Only the lookup of the scope is guarded: an exception raised by the app's block is the app's
+    # own and reaches it untouched (same rule as Instrumenter.measure).
     def configure_scope
-      yield(Scope.current) if block_given?
+      return nil unless block_given?
+
+      scope = begin
+        Scope.current
+      rescue *INTERNAL_ERRORS => e
+        return internal_failure("configure_scope", e)
+      end
+      yield(scope)
     end
 
     def clear_scope
       Scope.reset!
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("clear_scope", e)
     end
 
     # Adds a context breadcrumb (query, navigation, custom event) to the current event.
@@ -193,16 +251,21 @@ module CloseYourIt
     def add_breadcrumb(message: nil, category: nil, type: "default", level: "info", data: {})
       return nil unless configuration.breadcrumbs_enabled
 
-      scrubbed = data.nil? || data.empty? ? data : Scrubber.new(configuration).filter_params(data)
       Scope.current.add_breadcrumb(
-        Breadcrumb.new(message: message, category: category, type: type, level: level, data: scrubbed)
+        Breadcrumb.new(message: breadcrumb_text(message), category: breadcrumb_text(category),
+                       type: breadcrumb_text(type), level: breadcrumb_text(level),
+                       data: breadcrumb_data(data))
       )
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("add_breadcrumb", e)
     end
 
     # The gem's internal logger (diagnostic warnings/errors on stdout). It is NOT application logging:
     # to send structured logs to CloseYourIt use `CloseYourIt.log` / `CloseYourIt.logger`.
     def internal_logger
       @internal_logger ||= default_internal_logger
+    rescue *INTERNAL_ERRORS
+      nil
     end
 
     attr_writer :internal_logger
@@ -213,10 +276,13 @@ module CloseYourIt
     # value is restored even when the logger raises: a flag left up would silently drop the app's
     # real logs on this thread.
     #   CloseYourIt.internal_log(:warn, "CloseYourIt transport: HTTP 503 on /logs")
-    def internal_log(level, message)
+    def internal_log(level = nil, message = nil)
       previous = Thread.current[INTERNAL_LOG_GUARD]
       Thread.current[INTERNAL_LOG_GUARD] = true
+      message = Scrubber.text(message)
       internal_logger.public_send(level, message)
+    rescue *INTERNAL_ERRORS
+      nil
     ensure
       Thread.current[INTERNAL_LOG_GUARD] = previous
     end
@@ -231,6 +297,8 @@ module CloseYourIt
     #   CloseYourIt.logger.info("ordine creato", order_id: 1)
     def logger
       @app_logger ||= LogDevice.new
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("logger", e)
     end
 
     # Explicit API: builds and buffers a structured log entry (batched to /logs, fire-and-forget).
@@ -240,15 +308,17 @@ module CloseYourIt
     # (standardize, not adapt rule — CYRB-6): nothing is built or sent.
     #   CloseYourIt.log(:info, "ordine creato", order_id: 1)
     #   CloseYourIt.log(:warn, "retry", logger: "payments", attempt: 3)
-    def log(level, message, logger: nil, **attributes)
+    def log(level = nil, message = nil, logger: nil, **attributes)
       emit_log(level, message, source: logger, attributes: attributes)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("log", e)
     end
 
     # Low-level path (gating + building + buffer) with SEPARATE, unambiguous source and attributes:
     # used by `LogDevice` to treat a `logger` key as a data attribute (never as the source) and to set
     # the source only via `.named` (child logger, dart/js parity — CYRB-8).
     # Apps use `CloseYourIt.log` / `CloseYourIt.logger`.
-    def emit_log(level, message, source: nil, attributes: {})
+    def emit_log(level = nil, message = nil, source: nil, attributes: {})
       return nil if in_diagnostic?
       # The gem's own message written into a collected logger: not an app log, never collected (CYRB-37).
       return nil if in_internal_log?
@@ -260,12 +330,16 @@ module CloseYourIt
                                     logger: source, configuration: configuration)
       log_buffer.add(event)
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("emit_log", e)
     end
 
     # True when logs are active (master switch + flag): used by LogDevice to NOT evaluate expensive
     # blocks (`logger.debug { dump }`) when logging is off.
     def logs_active?
       logs_enabled?
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("logs_active?", e)
     end
 
     # True when a line of the Rails.logger broadcast must be dropped: it names an exception already
@@ -282,8 +356,8 @@ module CloseYourIt
     #
     # It applies ONLY to the automatic Rails.logger mirror: a `CloseYourIt.log` written on purpose by
     # the developer is never silenced (whoever writes it has already decided they want that line).
-    def ignored_log_message?(text)
-      text = text.to_s
+    def ignored_log_message?(text = nil)
+      text = Scrubber.text(text)
       return false if text.empty?
 
       config = configuration
@@ -297,12 +371,17 @@ module CloseYourIt
       end
 
       named || config.excluded_log_patterns.any? { |pattern| pattern.match?(text) }
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("ignored_log_message?", e)
+      false
     end
 
     # Forces sending of buffered logs (also called at process shutdown).
     def flush_logs
       @log_buffer&.flush
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("flush_logs", e)
     end
 
     # End-of-life flush: empties the buffered logs AND drains the async worker, waiting (up to a short
@@ -330,6 +409,8 @@ module CloseYourIt
         notify_diagnostic(:shutdown, stats: stats.to_h)
       end
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("shutdown", e)
     end
 
     # Restores the sending resources in a child process after a fork. Call it from the worker hooks of
@@ -341,12 +422,16 @@ module CloseYourIt
       discard_inherited_client!
       @pid = Process.pid
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("after_fork", e)
     end
 
     # Client diagnostic counters (enqueued/dropped/sent/failed/timeout/retried).
     #   CloseYourIt.stats.to_h # => { enqueued: …, dropped: …, sent: …, failed: …, timeout: …, retried: … }
     def stats
       @stats ||= Stats.new
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("stats", e)
     end
 
     # Notifies a stage of an event's lifecycle to the `on_diagnostic` hook (if configured).
@@ -361,7 +446,7 @@ module CloseYourIt
     #   * it does NOT raise: a faulty hook is isolated (logs to internal_logger), never propagated.
     # The hook always sees the CURRENT configuration: an in-flight notification completing after a
     # re-init reaches the new hook (best-effort, consistent with the fire-and-forget model).
-    def notify_diagnostic(event, **details)
+    def notify_diagnostic(event = nil, **details)
       hook = configuration.on_diagnostic
       return nil if hook.nil?
       return nil if Thread.current[DIAGNOSTIC_GUARD]
@@ -369,31 +454,67 @@ module CloseYourIt
       Thread.current[DIAGNOSTIC_GUARD] = true
       begin
         hook.call(event, details)
-      rescue StandardError => e
-        internal_log(:error, "CloseYourIt diagnostic hook: #{e.class}: #{e.message}")
+      rescue *INTERNAL_ERRORS => e
+        internal_failure("diagnostic hook", e)
       ensure
         Thread.current[DIAGNOSTIC_GUARD] = false
       end
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("notify_diagnostic", e)
     end
 
     # CYSK-29 — the usage telemetry registry (one lookup + increment on the hot path).
     def usage_registry
       ensure_current_process!
       @usage_registry ||= UsageRegistry.new(client: client, configuration: configuration)
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("usage_registry", e)
     end
 
     # CYSK-29 — declares that a piece of code was EXECUTED. `key` must be a LITERAL string (never
     # interpolated with data): it is the only honest way to answer "is this branch ever taken?".
     # No-op when the gem is not configured or usage_enabled is OFF.
-    def used(key)
+    def used(key = nil)
       return nil unless configured? && enabled?
 
-      usage_registry.record("custom", key)
+      usage_registry&.record("custom", key) if String === key || Symbol === key
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("used", e)
     end
 
     private
+
+    # The one guard behind every public entry point (CYRB-39): the failure goes to the internal
+    # logger, the app gets nil. Same pattern as Instrumenter.measure and #notify_diagnostic. Guarded
+    # itself: an exception whose #message raises, or a broken custom logger, must not escape either.
+    def internal_failure(api, error)
+      internal_log(:error, "CloseYourIt #{api}: #{error.class}: #{error.message}")
+      nil
+    rescue *INTERNAL_ERRORS
+      nil
+    end
+
+    # Breadcrumb data is a Hash or nothing: any other type is left out with a warning, and the
+    # breadcrumb is still recorded with its message (CYRB-39). Scrubbed (denylist) before storing.
+    def breadcrumb_data(data)
+      return nil if data.nil?
+
+      unless data.is_a?(Hash)
+        internal_log(:warn, "CloseYourIt add_breadcrumb: data must be a Hash, got #{data.class}: data ignored")
+        return nil
+      end
+      data.empty? ? nil : Scrubber.new(configuration).filter_params(data)
+    end
+
+    # Breadcrumb text fields as valid UTF-8 strings: they are stored as is, and one binary message
+    # made JSON.generate raise on the whole event it travelled with, much later (CYRB-39).
+    def breadcrumb_text(value)
+      return nil if value.nil?
+
+      Scrubber.new(configuration).utf8(Scrubber.text(value))
+    end
 
     # True when the current thread is running the diagnostic hook: the telemetry APIs become no-ops
     # so a (badly written) hook cannot generate more telemetry and trigger self-monitoring.
@@ -407,6 +528,8 @@ module CloseYourIt
       stats.increment(:dropped)
       notify_diagnostic(:drop, reason: reason, **details)
       nil
+    rescue *INTERNAL_ERRORS => e
+      internal_failure("record_drop", e)
     end
 
     def client

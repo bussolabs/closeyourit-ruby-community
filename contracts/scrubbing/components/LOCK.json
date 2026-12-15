@@ -1,0 +1,18 @@
+{
+  "based_on": {
+    "repository": "bussolabs/closeyourit-ruby",
+    "path": "contracts/scrubbing/v1",
+    "commit": "1d71c8a75fa1f06cb2cb8bb221fea70352d9997b"
+  },
+  "expected_from": {
+    "repository": "bussolabs/closeyourit-rails",
+    "commit": "3c51fd487784bf905d5eda43f385eb0406a3103c",
+    "path": "app/services/ingest/pii_scrubbing.rb",
+    "git_blob": "d868638905093d7f86259db1c37a3b9b0630e6ee",
+    "operations": {
+      "field": "Ingest::PiiScrubbing#scrub_value",
+      "message": "Ingest::PiiScrubbing#scrub_message"
+    }
+  },
+  "sha256sums": "c4f9c6836316770d06a35499b931458a1be45f52ff9bffcbb69dc9e335084038"
+}

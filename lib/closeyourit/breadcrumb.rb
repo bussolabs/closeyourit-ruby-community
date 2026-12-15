@@ -28,8 +28,10 @@ module CloseYourIt
 
     private
 
+    # Only a non-empty Hash is data: anything else is left out, so the breadcrumb is still built
+    # (and its message still reaches the event) instead of raising here, later (CYRB-39).
     def presence(value)
-      value.nil? || value.empty? ? nil : value
+      value.is_a?(Hash) && !value.empty? ? value : nil
     end
   end
 end

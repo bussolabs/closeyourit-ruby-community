@@ -1,0 +1,4 @@
+{
+  "input": "retrying with token=example-credential-4 and attempt=2",
+  "expected": "retrying with token=[FILTERED] and attempt=2"
+}

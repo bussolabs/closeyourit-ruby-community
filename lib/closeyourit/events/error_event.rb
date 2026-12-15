@@ -25,6 +25,7 @@ module CloseYourIt
     end
 
     def to_h
+      values = exception_values
       base = compact(
         "event_id" => SecureRandom.uuid.delete("-"),
         "timestamp" => @occurred_at,
@@ -35,7 +36,8 @@ module CloseYourIt
         "environment" => environment,
         "release" => @configuration.release,
         "server_name" => server_name,
-        "exception" => { "values" => exception_values },
+        "exception" => { "values" => values },
+        "truncated" => (true if values.any? { |item| item["value"] == Scrubber::SCAN_LIMIT_REDACTED }),
         "contexts" => { "runtime" => { "name" => "ruby", "version" => RUBY_VERSION } },
         "sdk" => sdk
       )

@@ -1,0 +1,165 @@
+{
+  "contract": "closeyourit-scrubbing",
+  "version": 1,
+  "placeholder": "[FILTERED]",
+  "components": [
+    "server",
+    "ruby"
+  ],
+  "kinds": {
+    "field": "Structured data: every value under a sensitive key becomes the placeholder, at any depth.",
+    "message": "Free text: the sensitive part of the text becomes the placeholder, the rest stays readable."
+  },
+  "examples": [
+    {
+      "id": "fields/credentials",
+      "path": "fixtures/fields/credentials.json",
+      "kind": "field",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "fields/nested",
+      "path": "fixtures/fields/nested.json",
+      "kind": "field",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "fields/key-spellings",
+      "path": "fixtures/fields/key-spellings.json",
+      "kind": "field",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "fields/personal-data",
+      "path": "fixtures/fields/personal-data.json",
+      "kind": "field",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "fields/benign",
+      "path": "fixtures/fields/benign.json",
+      "kind": "field",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "fields/substring-match",
+      "path": "fixtures/fields/substring-match.json",
+      "kind": "field",
+      "applies_to": [
+        "server"
+      ],
+      "exceptions": {
+        "ruby": {
+          "difference": "field_substrings",
+          "reason": "Ruby hides fields containing pan or pin anywhere in the key. Rails preserves company_name and shipping.",
+          "observed": {
+            "company_name": "[FILTERED]",
+            "shipping": "[FILTERED]"
+          }
+        }
+      }
+    },
+    {
+      "id": "messages/plain",
+      "path": "fixtures/messages/plain.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/bearer-in-prose",
+      "path": "fixtures/messages/bearer-in-prose.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/authorization-without-scheme",
+      "path": "fixtures/messages/authorization-without-scheme.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/proxy-authorization",
+      "path": "fixtures/messages/proxy-authorization.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/authorization-on-its-own-line",
+      "path": "fixtures/messages/authorization-on-its-own-line.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/authorization-with-scheme",
+      "path": "fixtures/messages/authorization-with-scheme.json",
+      "kind": "message",
+      "applies_to": [
+        "server"
+      ],
+      "exceptions": {
+        "ruby": {
+          "difference": "auth_line",
+          "reason": "The server hides the whole authentication line; Ruby keeps the scheme readable and hides only the credential.",
+          "observed": "Authorization: Bearer [FILTERED]"
+        }
+      }
+    },
+    {
+      "id": "messages/email-in-text",
+      "path": "fixtures/messages/email-in-text.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/key-value-in-text",
+      "path": "fixtures/messages/key-value-in-text.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    },
+    {
+      "id": "messages/quoted-data-in-text",
+      "path": "fixtures/messages/quoted-data-in-text.json",
+      "kind": "message",
+      "applies_to": [
+        "server",
+        "ruby"
+      ]
+    }
+  ]
+}

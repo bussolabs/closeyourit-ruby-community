@@ -16,7 +16,9 @@ module CloseYourIt
     end
 
     def to_h
+      message = @scrubber.scrub_message(Scrubber.text(@message))
       base = compact(
+        "truncated" => (true if message == Scrubber::SCAN_LIMIT_REDACTED),
         "event_id" => SecureRandom.uuid.delete("-"),
         "timestamp" => @occurred_at,
         "platform" => "ruby",
@@ -26,7 +28,7 @@ module CloseYourIt
         "environment" => environment,
         "release" => @configuration.release,
         "server_name" => server_name,
-        "message" => { "formatted" => @scrubber.scrub_message(@message.to_s) },
+        "message" => { "formatted" => message },
         "contexts" => { "runtime" => { "name" => "ruby", "version" => RUBY_VERSION } },
         "sdk" => sdk
       )

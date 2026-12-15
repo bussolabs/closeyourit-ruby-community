@@ -1,0 +1,4 @@
+{
+  "input": "payload {\"password\": \"hunter2\", \"plan\": \"pro\"}",
+  "expected": "payload {\"password\": \"[FILTERED]\", \"plan\": \"pro\"}"
+}

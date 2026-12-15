@@ -1,0 +1,4 @@
+{
+  "input": "Password reset sent to ada@example.com",
+  "expected": "Password reset sent to [FILTERED]"
+}

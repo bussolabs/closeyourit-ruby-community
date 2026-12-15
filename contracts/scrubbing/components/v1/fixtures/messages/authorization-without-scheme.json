@@ -1,0 +1,4 @@
+{
+  "input": "upstream rejected Authorization: dXNlcjpwYXNz",
+  "expected": "upstream rejected Authorization: [FILTERED]"
+}

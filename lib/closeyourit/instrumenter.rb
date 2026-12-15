@@ -9,8 +9,12 @@ module CloseYourIt
     module_function
 
     def measure(label, args: nil, kwargs: nil)
-      location = caller_locations(1, 1)&.first
-      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      begin
+        location = caller_locations(1, 1)&.first
+        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      rescue *CloseYourIt::INTERNAL_ERRORS => e
+        CloseYourIt.send(:internal_failure, "instrumenter", e)
+      end
       yield
     ensure
       # `measure` runs INSIDE the app's method (Monitor prepends): a failure here — threshold not
@@ -18,10 +22,12 @@ module CloseYourIt
       # the only unguarded entry point of the gem: now it is like all the others (CYRB-24). An
       # exception from the measured block, instead, keeps propagating untouched.
       begin
-        duration_ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000.0
-        report(label, duration_ms, location, args: args, kwargs: kwargs)
-      rescue StandardError => e
-        CloseYourIt.internal_log(:error, "CloseYourIt instrumenter: #{e.class}: #{e.message}")
+        if start
+          duration_ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000.0
+          report(label, duration_ms, location, args: args, kwargs: kwargs)
+        end
+      rescue *CloseYourIt::INTERNAL_ERRORS => e
+        CloseYourIt.send(:internal_failure, "instrumenter", e)
       end
     end
 

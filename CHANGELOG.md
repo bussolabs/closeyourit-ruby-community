@@ -7,6 +7,20 @@ e il progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-15
+
+### Added
+
+- I controlli confrontano con Rails 15 esempi di campi e messaggi. Se una differenza nota sparisce, chiedono di rendere comune il caso (CYRB-38).
+
+### Fixed
+
+- La gemma limita ogni invio a 512 KiB di JSON. Conserva i passi più recenti, segnala i dati accorciati e divide i log in più richieste senza cambiarne l’ordine (CYRB-45).
+
+- Dati assenti, non validi o troppo annidati non interrompono la richiesta. I passi della cronologia conservano il messaggio anche con dati errati. Le eccezioni dei blocchi applicativi continuano a propagarsi (CYRB-39).
+
+- Il rilascio confronta versione e SHA-256 della gemma compilata con il registro RubyGems e il file scaricato. Una pubblicazione riuscita non fallisce più per un errore di rubygems-await su Ruby 4 (CYRB-48).
+
 ## [0.18.3] - 2026-12-15
 
 ### Fixed

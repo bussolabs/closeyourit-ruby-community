@@ -5,6 +5,12 @@ module CloseYourIt
   # Privacy-by-default — see PDR §9.
   class Scrubber
     FILTERED = "[FILTERED]"
+    # What a Hash/Array becomes below MAX_DEPTH nested containers (CYRB-39). The walk is recursive:
+    # a chain of thousands of containers exhausted the stack before any repetition was reached, and
+    # a SystemStackError escapes every `rescue StandardError`. 32 levels keep the event well below
+    # JSON.generate's own nesting limit (100), which would otherwise drop the whole event.
+    TRUNCATED = "[TRUNCATED]"
+    MAX_DEPTH = 32
 
     # Keep these shapes and their order aligned with the pinned Rails corpus in contracts/scrubbing.
     SECRET_SCAN_MAX_BYTES = 64 * 1024
@@ -203,16 +209,37 @@ module CloseYourIt
     # A container that holds itself (directly or further down) becomes CIRCULAR instead of recursing
     # until SystemStackError, which no `rescue StandardError` net catches (CYRB-43).
     def filter_params(value)
-      filter_node(value, {}.compare_by_identity)
+      copy(value, redact: true)
+    end
+
+    # Log keys are strings, including nested keys; normalize and redact in the same copy.
+    def filter_log_attributes(value)
+      copy(value, redact: true, stringify_keys: true)
+    end
+
+    # The same copy WITHOUT redaction: valid UTF-8 and no cycles. For data that is sent as is (the
+    # user with `send_pii`). Log attributes use filter_log_attributes in one pass.
+    def sanitize(value)
+      copy(value, redact: false)
+    end
+
+    # Array#to_s and Hash#to_s call inspect recursively in native code. Limit depth first:
+    # an overflowing native stack can terminate the process before any rescue runs.
+    def self.text(value)
+      return value.to_s unless Hash === value || Array === value
+
+      new(CloseYourIt.configuration).filter_params(value).to_s
     end
 
     # Runs the block on a Hash/Array with `container` marked as open in `visiting`, or returns
     # CIRCULAR when it is already open, i.e. we are inside it: a cycle. `visiting` compares by
     # IDENTITY (two equal but distinct hashes are not a cycle) and holds only the current path: the
     # container leaves it once visited, so the same object repeated in two places comes out whole
-    # both times. Shared with LogEvent, whose key stringification walks the same data first.
+    # both times.
     def self.walk(container, visiting)
       return CIRCULAR if visiting.key?(container)
+
+      return TRUNCATED if visiting.size >= MAX_DEPTH
 
       visiting[container] = true
       begin
@@ -475,19 +502,24 @@ module CloseYourIt
       nil
     end
 
-    def filter_node(value, visiting)
-      case value
-      when Hash
-        Scrubber.walk(value, visiting) do
+    # Walks Hash/Array keeping the containers on the CURRENT path (by identity): a container that
+    # contains itself recursed forever and ended in a SystemStackError, which no `rescue
+    # StandardError` catches (CYRB-39). The repetition becomes CIRCULAR; the same object reached
+    # twice through different branches is not a cycle and is copied both times. A container deeper
+    # than MAX_DEPTH becomes TRUNCATED, so a long chain (closed in a ring or not) stops there too.
+    def copy(value, redact:, stringify_keys: false, path: {}.compare_by_identity)
+      return utf8(value) unless value.is_a?(Hash) || value.is_a?(Array)
+      Scrubber.walk(value, path) do
+        if value.is_a?(Hash)
           value.each_with_object({}) do |(key, val), acc|
-            key = utf8(key)
-            acc[key] = sensitive_key?(key) ? FILTERED : filter_node(val, visiting)
+            next if Hash === key || Array === key
+
+            key = utf8(stringify_keys ? key.to_s : key)
+            acc[key] = redact && sensitive_key?(key) ? FILTERED : copy(val, redact: redact, stringify_keys: stringify_keys, path: path)
           end
+        else
+          value.map { |item| copy(item, redact: redact, stringify_keys: stringify_keys, path: path) }
         end
-      when Array
-        Scrubber.walk(value, visiting) { value.map { |item| filter_node(item, visiting) } }
-      else
-        utf8(value)
       end
     end
 

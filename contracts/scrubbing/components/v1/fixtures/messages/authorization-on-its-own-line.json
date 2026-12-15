@@ -1,0 +1,4 @@
+{
+  "input": "request failed\nAuthorization: example-credential-2\nretry in 5s",
+  "expected": "request failed\nAuthorization: [FILTERED]\nretry in 5s"
+}

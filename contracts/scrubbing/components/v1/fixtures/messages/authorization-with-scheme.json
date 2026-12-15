@@ -1,0 +1,4 @@
+{
+  "input": "Authorization: Bearer example-credential-3",
+  "expected": "Authorization: [FILTERED]"
+}

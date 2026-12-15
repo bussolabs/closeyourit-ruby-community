@@ -1,0 +1,26 @@
+{
+  "input": {
+    "profile": {
+      "user_email": "ada@example.com",
+      "name": "Ada"
+    },
+    "items": [
+      {
+        "api_key": "key-1",
+        "sku": "A-1"
+      }
+    ]
+  },
+  "expected": {
+    "profile": {
+      "user_email": "[FILTERED]",
+      "name": "Ada"
+    },
+    "items": [
+      {
+        "api_key": "[FILTERED]",
+        "sku": "A-1"
+      }
+    ]
+  }
+}

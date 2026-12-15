@@ -2,6 +2,7 @@
 
 require "net/http"
 require "json"
+require_relative "payload_budget"
 require "uri"
 require "time"
 require "timeout"
@@ -57,6 +58,9 @@ module CloseYourIt
 
     def send_event(payload, path:)
       body = JSON.generate(payload)
+      # A caller may have changed a shared payload after it was queued.
+      raise ArgumentError, "Payload grew beyond the wire budget" if body.bytesize > PayloadBudget::MAX_BYTES
+
       uri = URI.parse("#{base_url}#{path}")
       attempt = 0
 

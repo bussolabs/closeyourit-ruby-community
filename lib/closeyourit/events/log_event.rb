@@ -20,7 +20,7 @@ module CloseYourIt
     # Normalizes any level (symbol/string, uppercase, alias) to the backend canonical name.
     # Unknown → "info". Class method: single source reused by `CloseYourIt.log` for gating.
     def self.normalize_level(level)
-      value = level.to_s.downcase
+      value = Scrubber.text(level).downcase
       value = LEVEL_ALIASES.fetch(value, value)
       LEVELS.include?(value) ? value : "info"
     end
@@ -45,11 +45,13 @@ module CloseYourIt
     end
 
     def to_h
+      message = @scrubber.scrub_message(Scrubber.text(@message))
       compact(
+        "truncated" => (true if message == Scrubber::SCAN_LIMIT_REDACTED),
         "event_id" => SecureRandom.uuid.delete("-"),
         "timestamp" => @occurred_at,
         "level" => @level,
-        "message" => @scrubber.scrub_message(@message.to_s),
+        "message" => message,
         "attributes" => scrubbed_attributes,
         "logger" => @logger,
         "trace_id" => @trace_id,
@@ -68,22 +70,7 @@ module CloseYourIt
     def scrubbed_attributes
       return {} if @attributes.nil? || @attributes.empty?
 
-      @scrubber.filter_params(deep_stringify_keys(@attributes, {}.compare_by_identity))
-    end
-
-    # Keys always strings (nested too): consistent with the JSON payload and the Scrubber denylist.
-    # A container holding itself becomes Scrubber::CIRCULAR, as in the Scrubber (CYRB-43): the copy
-    # built here has no cycle left, so the Scrubber that follows walks a finite tree.
-    def deep_stringify_keys(value, visiting)
-      case value
-      when Hash
-        Scrubber.walk(value, visiting) do
-          value.each_with_object({}) { |(key, val), acc| acc[key.to_s] = deep_stringify_keys(val, visiting) }
-        end
-      when Array
-        Scrubber.walk(value, visiting) { value.map { |item| deep_stringify_keys(item, visiting) } }
-      else value
-      end
+      @scrubber.filter_log_attributes(@attributes)
     end
   end
 end

@@ -62,12 +62,12 @@ RSpec.describe "CloseYourIt.internal_log" do
     expect(CloseYourIt.in_internal_log?).to be(false)
   end
 
-  it "restores the previous value when the logger raises, and lets the error through as before" do
+  it "restores the previous value and absorbs a broken logger's error" do
     broken = Object.new
     broken.define_singleton_method(:error) { |_message| raise IOError, "closed stream" }
     CloseYourIt.internal_logger = broken
 
-    expect { CloseYourIt.internal_log(:error, "boom") }.to raise_error(IOError, "closed stream")
+    expect { CloseYourIt.internal_log(:error, "boom") }.not_to raise_error
     expect(CloseYourIt.in_internal_log?).to be(false)
   end
 
