@@ -7,18 +7,50 @@ RSpec.describe "Message scrubbing contract v1" do
   SCRUBBING_CONTRACT = File.expand_path("../../contracts/scrubbing/v1", __dir__)
 
   let(:scrubber) { CloseYourIt::Scrubber.new(CloseYourIt::Configuration.new) }
-  let(:cases) { JSON.parse(File.read(File.join(SCRUBBING_CONTRACT, "fixtures/messages.json"))).fetch("cases") }
+  let(:cases) { JSON.parse(File.read(File.join(SCRUBBING_CONTRACT, "fixtures/legacy_messages.json"))).fetch("cases") }
 
   def ruby_expected(item)
     case item.fetch("name")
-    when "header-authorization-whole-line"
-      item.fetch("expected").sub("Authorization: [FILTERED]", "Authorization: Bearer [FILTERED]")
     when "quoted-number-and-null-stay"
-      '{"pin": [FILTERED] "secret": [FILTERED] "session": [FILTERED]'
+      '{"pin": "[FILTERED]", "secret": "[FILTERED]", "session": "[FILTERED]"}'
     when "assignment-substring-over-redaction"
       item.fetch("input")
     else
       item.fetch("expected")
+    end
+  end
+
+  keys = JSON.parse(File.read(File.join(SCRUBBING_CONTRACT, "fixtures/keys.json")))
+  messages = JSON.parse(File.read(File.join(SCRUBBING_CONTRACT, "fixtures/messages.json")))
+
+  it "pins every shared field and message once" do
+    expect(keys.size).to eq(106)
+    expect(messages.size).to eq(36)
+    expect((keys + messages).map { |item| item.fetch("id") }.uniq.size).to eq(142)
+  end
+
+  keys.each do |item|
+    it "applies #{item.fetch("id")} to fields, bindings and text" do
+      key = item.fetch("key")
+      expected = item.fetch("sensitive") ? "[FILTERED]" : "value"
+      expect(scrubber.filter_params(key => "value")).to eq(key => expected)
+      expect(scrubber.filter_value(key, "value")).to eq(expected)
+      expect(scrubber.scrub_message("#{key}=value")).to eq("#{key}=#{expected}")
+      expect(scrubber.scrub_message(JSON.generate(key => "value"))).to eq(JSON.generate(key => expected))
+    end
+  end
+
+  messages.each do |item|
+    it "scrubs #{item.fetch("id")} exactly and idempotently" do
+      # Keep numeric PINs and other sensitive scalar values out of logs even where Rails preserves them.
+      expected = if item.fetch("id") == "quoted-scalars-untouched"
+        '{"pin":"[FILTERED]","session":"[FILTERED]","token":"[FILTERED]"}'
+      else
+        item.fetch("expected")
+      end
+      actual = scrubber.scrub_message(item.fetch("input"))
+      expect(actual).to eq(expected)
+      expect(scrubber.scrub_message(actual)).to eq(actual)
     end
   end
 
@@ -74,6 +106,12 @@ RSpec.describe "Message scrubbing contract v1" do
       load(backend_source, wrapper)
       backend = Object.new.extend(wrapper::Ingest::PiiScrubbing)
 
+      keys.each do |item|
+        expect(wrapper::Ingest::PiiScrubbing.sensitive_name?(item.fetch("key"))).to eq(item.fetch("sensitive"))
+      end
+      messages.each do |item|
+        expect(backend.scrub_message(item.fetch("input"))).to eq(item.fetch("expected")), item.fetch("id")
+      end
       cases.each do |item|
         expect(backend.scrub_message(item.fetch("input"))).to eq(backend_expected(item)), item.fetch("name")
       end

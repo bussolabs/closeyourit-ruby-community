@@ -88,6 +88,8 @@ RSpec.describe "Pinned scrubbing contract" do
     tried = (shared + reserved).count { |example| !ScrubbingContract.output(example).nil? }
 
     expect(tried).to eq(examples.size)
+    expect(shared.size).to eq(15)
+    expect(reserved).to be_empty
     expect(shared.size + reserved.size).to eq(ScrubbingContract.files.count { |path| path.start_with?("fixtures/") })
     differences = reserved.map { |example| ScrubbingContract.exception(example).fetch("difference") }
     RSpec.configuration.reporter.message(

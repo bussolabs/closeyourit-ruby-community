@@ -31,7 +31,7 @@ RSpec.describe CloseYourIt::SlowMethodEvent do
 
     expect(arguments(config, args: [ "Authorization: Bearer hunter2", "call 555-1234", 42 ])).to eq(
       [
-        { "name" => "arg1", "value" => "\"Authorization: Bearer [FILTERED]\"" },
+        { "name" => "arg1", "value" => "\"Authorization: [FILTERED]" },
         { "name" => "arg2", "value" => "\"call [FILTERED]\"" },
         { "name" => "arg3", "value" => "42" }
       ]

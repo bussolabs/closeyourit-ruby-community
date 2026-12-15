@@ -7,6 +7,12 @@ e il progetto aderisce al [Semantic Versioning](https://semver.org/lang/it/).
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-15
+
+### Fixed
+
+- Il filtro protegge OTP, chiavi private e intestazioni di accesso fino a fine riga. Restano leggibili campi come `span_id` e `shipping`. Ruby continua a oscurare i PIN numerici nei messaggi JSON (CYRA-1142).
+
 ## [0.18.4] - 2026-12-15
 
 ### Added

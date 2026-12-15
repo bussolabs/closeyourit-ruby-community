@@ -50,7 +50,7 @@ RSpec.describe "Recognizable secrets in free text" do
   end
 
   it "redacts a suffix attached to a placeholder in an authorization header" do
-    expect(scrubber.scrub_message("Authorization: Bearer [FILTERED:jwt]extra")).to eq("Authorization: Bearer [FILTERED]")
+    expect(scrubber.scrub_message("Authorization: Bearer [FILTERED:jwt]extra")).to eq("Authorization: [FILTERED]")
   end
 
   it "never preserves extra data next to a typed placeholder under a sensitive key" do

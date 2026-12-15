@@ -32,26 +32,15 @@ module CloseYourIt
     TYPED_PLACEHOLDER = /\A\[FILTERED:[a-z0-9_]+\]\z/
     TYPED_HEADER_VALUE = /\G(?:(?i:Bearer|Token|Basic|Bot)[ \t]+)?\[FILTERED:[a-z0-9_]+\][ \t]*(?=\r|\n|\z)/
 
-    # Key tokens that are always redacted (substring match, normalized). Aligned with the
-    # SENSITIVE_KEY regex of the backend and the Dart client (client-side parity) — see
-    # Errors/Logs::Ingest::Normalize::SENSITIVE_KEY. Covers credentials/secrets and PII:
-    #   /pass|secret|token|api[_-]?key|apikey|authorization|cookie|csrf|credit|card|cvv|ssn|iban|
-    #    email|phone|telephone|mobile|dob|birth|passport|bearer|session|pin|pan/i
-    # `pass` covers password/passwd/pass_code/passkey/passphrase; `cookie` covers set-cookie;
-    # `credit`+`card` cover credit_card; `phone` covers telephone/smartphone; `birth` covers
-    # date_of_birth. Substring match → favors over-redaction (privacy-by-default):
-    # e.g. `company_name` (contains `pan`) or `shipping` (contains `pin`) get redacted — that is
-    # acceptable, better to redact too much than to leak PII.
-    # CYRB-3: the list omitted email/phone/dob → slow query binds leaked them into the panel.
-    DENYLIST = %w[
-      pass secret token api_key apikey authorization
-      cookie csrf credit card cvv ssn iban
-      email phone telephone mobile dob birth passport bearer session pin pan
-    ].freeze
+    # Rails treats short terms as whole words so that span IDs and shipping stay readable.
+    # Normalize the longer tokens as before to cover non-standard spellings such as api.key.
+    LONG_TOKENS = /pass|secret|token|bearer|apikey|authorization|cookie|csrf|session|credit|iban|email|phone|mobile|birth|credential|privatekey|accesskey|jwt|card(?:holder|number|num|no)|pin(?:code|number)|userpin/
+    SHORT_WORD = /\A(?:pin|pan|card|cards|cvv|dob|ssn|mail|auth|otp)\z/
+    CAMEL_BOUNDARY = /([a-z\d])([A-Z])|([A-Z])([A-Z])(?=[a-z])/
 
     # CYRB-23 — BUILT-IN redaction of authentication credentials in free text.
     # `filter_params`/`filter_value` cover STRUCTURED headers (the `authorization` key is in
-    # DENYLIST); an `Authorization: Bearer <token>` pasted into `exception.message` or into a log
+    # LONG_TOKENS); an `Authorization: Bearer <token>` pasted into `exception.message` or into a log
     # line is text, not a key, and before this ticket it was sent in clear because `scrub_message`
     # applied only the user-configured patterns (default `[]`).
     #
@@ -86,7 +75,7 @@ module CloseYourIt
 
     # `Authorization:`/`authorization=` (also `Proxy-Authorization`, also `authorization_header`)
     # followed by the value: here the key is explicit, so it is redacted without prose heuristics —
-    # intentional over-redaction, consistent with the DENYLIST. `[ \t]` not `\s`: never past newline.
+    # intentional over-redaction, consistent with structured fields. `[ \t]` not `\s`: never past newline.
     # The lookahead covers the OPTIONAL scheme: without it, on already redacted text the engine would
     # backtrack onto the "no scheme" branch and redact the word `Bearer` itself (not idempotent).
     # It also covers the quoted placeholder (`"authorization": "[FILTERED]"`, left by
@@ -102,14 +91,13 @@ module CloseYourIt
     # in `contracts/scrubbing/v1`. Each one redacts only the value: the sentence stays readable.
     # The CYRB-23 rules above run after them and can only redact more.
 
-    # Headers redacted by NAME, excluding authorization handled by the existing AUTH_HEADER.
+    # Standard headers lose the entire value; alternate spellings still use AUTH_HEADER.
     SENSITIVE_HEADER_NAMES = %w[
-      cookie set-cookie x-api-key x-auth-token
+      authorization proxy-authorization cookie set-cookie x-api-key x-auth-token
       x-forwarded-for x-real-ip true-client-ip forwarded
     ].freeze
 
     # 1. `Cookie: a=1; sid=…`: the value runs to END OF LINE because cookies contain several pairs.
-    # Authorization instead retains the existing scheme-preserving AUTH_HEADER behavior.
     HEADER_IN_TEXT = /\b(#{Regexp.union(SENSITIVE_HEADER_NAMES).source}):([ \t]*)([^\r\n]*)/i
 
     # 2. Structured data quoted in the text (`"password": "hunter2"`, also escaped one level down:
@@ -147,9 +135,8 @@ module CloseYourIt
     MESSAGE_KEY = /(?<![\w.\-\\:])["']?([\w.\-]+)["']?[ \t]*(?:=(?!>)|:(?!:))[ \t]*/
     MESSAGE_VALUE = /\G(?:"(?:[^"\\]|\\.?)*(?:"|\z)|'(?:[^'\\]|\\.?)*(?:'|\z)|\[FILTERED\]|[^\s&#?]+)/m
 
-    # In prose, match whole name components instead of substrings such as pan in Company.
-    # Structured quoted keys keep the backend denylist; custom filters remain additive.
-    MESSAGE_KEY_NAMES = (DENYLIST + %w[password passwd passcode passkey passphrase cards]).freeze
+    # Ruby also hides JSON scalar values such as numeric PINs. Stop before the next field.
+    JSON_SCALAR = /\G(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]]|\z)/
 
     # 4. A full email address. The TLD cannot be a systemd unit suffix (`getty@tty1.service` is a
     # service, not a person) and must be alphabetic (`root@10.0.0.9` is a machine).
@@ -394,7 +381,7 @@ module CloseYourIt
     # are. Works on bytes: the delimiters are all ASCII, and a character index on non-ASCII text
     # would make the reading quadratic. Same algorithm as the backend.
     def scrub_quoted_values(text)
-      redact_values_after_keys(text) do |from|
+      redact_values_after_keys(text, json: true) do |from|
         search = from
         while (quote_start = text.byteindex(QUOTED_KEY, search))
           match = Regexp.last_match
@@ -427,7 +414,7 @@ module CloseYourIt
     # The loop shared by forms 2 and 2b. The block returns the first key at or after a byte offset,
     # as `[key_end, name, level]`, or nil. Under a sensitive key the value becomes ONE
     # quoted placeholder; under a harmless key the reading resumes right after the key.
-    def redact_values_after_keys(text)
+    def redact_values_after_keys(text, json: false)
       out = String.new(capacity: text.bytesize, encoding: text.encoding)
       position = 0
       while (key = yield(position))
@@ -436,7 +423,11 @@ module CloseYourIt
         position = key_end
         next unless name && sensitive_key?(name)
 
-        value_end = quoted_value_end(text, position, level)
+        value_end = if json && text.byteindex(JSON_SCALAR, position)
+          position + Regexp.last_match[0].bytesize
+        else
+          quoted_value_end(text, position, level)
+        end
         next unless value_end
 
         quote = %(#{"\\" * level}")
@@ -523,21 +514,18 @@ module CloseYourIt
       end
     end
 
-    # The DENYLIST already normalized: a message with thousands of keys asks for each one, and
-    # normalizing the 23 tokens every time made the text scrubbing slow (CYRB-42).
-    NORMALIZED_DENYLIST = DENYLIST.map { |token| token.downcase.gsub(/[^a-z0-9]/, "") }.freeze
-
     def sensitive_message_key?(key)
-      parts = key.gsub(/([a-z])([A-Z])/, '\1_\2').downcase.split(/[^a-z0-9]+/)
-      parts += parts.each_cons(2).map(&:join)
-      MESSAGE_KEY_NAMES.any? { |name| parts.include?(name) } || custom_sensitive_key?(key)
+      # Ordinary status text is not a field assignment.
+      return custom_sensitive_key?(key) if key.casecmp?("passed")
+
+      sensitive_key?(key)
     end
 
     def sensitive_key?(key)
-      normalized = normalize(key)
-      return true if NORMALIZED_DENYLIST.any? { |token| normalized.include?(token) }
+      return true if LONG_TOKENS.match?(normalize(key))
 
-      custom_sensitive_key?(key)
+      words = key.to_s.gsub(CAMEL_BOUNDARY) { "#{$1 || $3}_#{$2 || $4}" }
+      words.downcase.split(/[^a-z]+/).any?(SHORT_WORD) || custom_sensitive_key?(key)
     end
 
     def custom_sensitive_key?(key)

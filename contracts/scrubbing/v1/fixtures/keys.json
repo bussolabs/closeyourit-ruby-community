@@ -1,0 +1,532 @@
+[
+  {
+    "id": "key-password",
+    "key": "password",
+    "sensitive": true
+  },
+  {
+    "id": "key-user-password",
+    "key": "user_password",
+    "sensitive": true
+  },
+  {
+    "id": "key-passwd",
+    "key": "passwd",
+    "sensitive": true
+  },
+  {
+    "id": "key-secret",
+    "key": "client_secret",
+    "sensitive": true
+  },
+  {
+    "id": "key-token",
+    "key": "token",
+    "sensitive": true
+  },
+  {
+    "id": "key-camel-token",
+    "key": "authToken",
+    "sensitive": true
+  },
+  {
+    "id": "key-access-token",
+    "key": "access_token",
+    "sensitive": true
+  },
+  {
+    "id": "key-bearer",
+    "key": "bearer",
+    "sensitive": true
+  },
+  {
+    "id": "key-api-key-underscore",
+    "key": "api_key",
+    "sensitive": true
+  },
+  {
+    "id": "key-api-key-hyphen",
+    "key": "api-key",
+    "sensitive": true
+  },
+  {
+    "id": "key-apikey",
+    "key": "apikey",
+    "sensitive": true
+  },
+  {
+    "id": "key-api-key-header",
+    "key": "X-Api-Key",
+    "sensitive": true
+  },
+  {
+    "id": "key-authorization",
+    "key": "authorization",
+    "sensitive": true
+  },
+  {
+    "id": "key-authorization-header",
+    "key": "Authorization",
+    "sensitive": true
+  },
+  {
+    "id": "key-cookie",
+    "key": "cookie",
+    "sensitive": true
+  },
+  {
+    "id": "key-csrf",
+    "key": "csrf_token",
+    "sensitive": true
+  },
+  {
+    "id": "key-session",
+    "key": "session",
+    "sensitive": true
+  },
+  {
+    "id": "key-session-id",
+    "key": "session_id",
+    "sensitive": true
+  },
+  {
+    "id": "key-pin",
+    "key": "pin",
+    "sensitive": true
+  },
+  {
+    "id": "key-pin-code",
+    "key": "pin_code",
+    "sensitive": true
+  },
+  {
+    "id": "key-credit",
+    "key": "credit_card",
+    "sensitive": true
+  },
+  {
+    "id": "key-card",
+    "key": "card_number",
+    "sensitive": true
+  },
+  {
+    "id": "key-cvv",
+    "key": "cvv",
+    "sensitive": true
+  },
+  {
+    "id": "key-pan",
+    "key": "pan",
+    "sensitive": true
+  },
+  {
+    "id": "key-card-pan",
+    "key": "card_pan",
+    "sensitive": true
+  },
+  {
+    "id": "key-iban",
+    "key": "iban",
+    "sensitive": true
+  },
+  {
+    "id": "key-email",
+    "key": "email",
+    "sensitive": true
+  },
+  {
+    "id": "key-user-email",
+    "key": "user_email",
+    "sensitive": true
+  },
+  {
+    "id": "key-email-hyphen",
+    "key": "e-mail",
+    "sensitive": true
+  },
+  {
+    "id": "key-email-underscore",
+    "key": "e_mail",
+    "sensitive": true
+  },
+  {
+    "id": "key-email-upper-hyphen",
+    "key": "E-Mail",
+    "sensitive": true
+  },
+  {
+    "id": "key-phone",
+    "key": "phone",
+    "sensitive": true
+  },
+  {
+    "id": "key-phone-number",
+    "key": "phone_number",
+    "sensitive": true
+  },
+  {
+    "id": "key-telephone",
+    "key": "telephone",
+    "sensitive": true
+  },
+  {
+    "id": "key-mobile",
+    "key": "mobile",
+    "sensitive": true
+  },
+  {
+    "id": "key-dob",
+    "key": "dob",
+    "sensitive": true
+  },
+  {
+    "id": "key-birth",
+    "key": "date_of_birth",
+    "sensitive": true
+  },
+  {
+    "id": "key-ssn",
+    "key": "ssn",
+    "sensitive": true
+  },
+  {
+    "id": "key-passport",
+    "key": "passport_number",
+    "sensitive": true
+  },
+  {
+    "id": "key-span-id-substring",
+    "key": "span_id",
+    "sensitive": false
+  },
+  {
+    "id": "key-mapping-substring",
+    "key": "mapping",
+    "sensitive": false
+  },
+  {
+    "id": "key-id",
+    "key": "id",
+    "sensitive": false
+  },
+  {
+    "id": "key-order-id",
+    "key": "order_id",
+    "sensitive": false
+  },
+  {
+    "id": "key-user",
+    "key": "user",
+    "sensitive": false
+  },
+  {
+    "id": "key-name",
+    "key": "name",
+    "sensitive": false
+  },
+  {
+    "id": "key-area",
+    "key": "area",
+    "sensitive": false
+  },
+  {
+    "id": "key-plan",
+    "key": "plan",
+    "sensitive": false
+  },
+  {
+    "id": "key-path",
+    "key": "path",
+    "sensitive": false
+  },
+  {
+    "id": "key-url",
+    "key": "url",
+    "sensitive": false
+  },
+  {
+    "id": "key-count",
+    "key": "count",
+    "sensitive": false
+  },
+  {
+    "id": "key-status",
+    "key": "status",
+    "sensitive": false
+  },
+  {
+    "id": "key-title",
+    "key": "title",
+    "sensitive": false
+  },
+  {
+    "id": "key-level",
+    "key": "level",
+    "sensitive": false
+  },
+  {
+    "id": "key-message",
+    "key": "message",
+    "sensitive": false
+  },
+  {
+    "id": "key-environment",
+    "key": "environment",
+    "sensitive": false
+  },
+  {
+    "id": "rails-trace_id",
+    "key": "trace_id",
+    "sensitive": false
+  },
+  {
+    "id": "rails-parent_span_id",
+    "key": "parent_span_id",
+    "sensitive": false
+  },
+  {
+    "id": "rails-shipping",
+    "key": "shipping",
+    "sensitive": false
+  },
+  {
+    "id": "rails-company",
+    "key": "company",
+    "sensitive": false
+  },
+  {
+    "id": "rails-spinner",
+    "key": "spinner",
+    "sensitive": false
+  },
+  {
+    "id": "rails-panel",
+    "key": "panel",
+    "sensitive": false
+  },
+  {
+    "id": "rails-author",
+    "key": "author",
+    "sensitive": false
+  },
+  {
+    "id": "rails-authored_by",
+    "key": "authored_by",
+    "sensitive": false
+  },
+  {
+    "id": "rails-discard",
+    "key": "discard",
+    "sensitive": false
+  },
+  {
+    "id": "rails-expand",
+    "key": "expand",
+    "sensitive": false
+  },
+  {
+    "id": "rails-mailbox_count",
+    "key": "mailbox_count",
+    "sensitive": false
+  },
+  {
+    "id": "rails-traccia",
+    "key": "traccia",
+    "sensitive": false
+  },
+  {
+    "id": "rails-mappatura",
+    "key": "mappatura",
+    "sensitive": false
+  },
+  {
+    "id": "rails-azienda",
+    "key": "azienda",
+    "sensitive": false
+  },
+  {
+    "id": "rails-scarto",
+    "key": "scarto",
+    "sensitive": false
+  },
+  {
+    "id": "rails-auth",
+    "key": "auth",
+    "sensitive": true
+  },
+  {
+    "id": "rails-x_auth",
+    "key": "x_auth",
+    "sensitive": true
+  },
+  {
+    "id": "rails-credentials",
+    "key": "credentials",
+    "sensitive": true
+  },
+  {
+    "id": "rails-user_credential",
+    "key": "user_credential",
+    "sensitive": true
+  },
+  {
+    "id": "rails-private_key",
+    "key": "private_key",
+    "sensitive": true
+  },
+  {
+    "id": "rails-private-key",
+    "key": "private-key",
+    "sensitive": true
+  },
+  {
+    "id": "rails-privateKey",
+    "key": "privateKey",
+    "sensitive": true
+  },
+  {
+    "id": "rails-accessKey",
+    "key": "accessKey",
+    "sensitive": true
+  },
+  {
+    "id": "rails-access_key",
+    "key": "access_key",
+    "sensitive": true
+  },
+  {
+    "id": "rails-jwt",
+    "key": "jwt",
+    "sensitive": true
+  },
+  {
+    "id": "rails-id_jwt",
+    "key": "id_jwt",
+    "sensitive": true
+  },
+  {
+    "id": "rails-otp",
+    "key": "otp",
+    "sensitive": true
+  },
+  {
+    "id": "rails-otp_code",
+    "key": "otp_code",
+    "sensitive": true
+  },
+  {
+    "id": "rails-userpassword",
+    "key": "userpassword",
+    "sensitive": true
+  },
+  {
+    "id": "rails-creditcard",
+    "key": "creditcard",
+    "sensitive": true
+  },
+  {
+    "id": "rails-cardholder",
+    "key": "cardholder",
+    "sensitive": true
+  },
+  {
+    "id": "rails-cardnumber",
+    "key": "cardnumber",
+    "sensitive": true
+  },
+  {
+    "id": "rails-userpin",
+    "key": "userpin",
+    "sensitive": true
+  },
+  {
+    "id": "rails-pincode",
+    "key": "pincode",
+    "sensitive": true
+  },
+  {
+    "id": "rails-useremail",
+    "key": "useremail",
+    "sensitive": true
+  },
+  {
+    "id": "rails-authtoken",
+    "key": "authtoken",
+    "sensitive": true
+  },
+  {
+    "id": "rails-userPIN",
+    "key": "userPIN",
+    "sensitive": true
+  },
+  {
+    "id": "rails-PINCode",
+    "key": "PINCode",
+    "sensitive": true
+  },
+  {
+    "id": "rails-user_pin",
+    "key": "user_pin",
+    "sensitive": true
+  },
+  {
+    "id": "rails-card",
+    "key": "card",
+    "sensitive": true
+  },
+  {
+    "id": "rails-mail",
+    "key": "mail",
+    "sensitive": true
+  },
+  {
+    "id": "rails-created_at",
+    "key": "created_at",
+    "sensitive": false
+  },
+  {
+    "id": "rails-note",
+    "key": "note",
+    "sensitive": false
+  },
+  {
+    "id": "rails-paid",
+    "key": "paid",
+    "sensitive": false
+  },
+  {
+    "id": "rails-total",
+    "key": "total",
+    "sensitive": false
+  },
+  {
+    "id": "rails-user_id",
+    "key": "user_id",
+    "sensitive": false
+  },
+  {
+    "id": "rails-Set-Cookie",
+    "key": "Set-Cookie",
+    "sensitive": true
+  },
+  {
+    "id": "rails-items",
+    "key": "items",
+    "sensitive": false
+  },
+  {
+    "id": "rails-profile",
+    "key": "profile",
+    "sensitive": false
+  },
+  {
+    "id": "rails-sku",
+    "key": "sku",
+    "sensitive": false
+  },
+  {
+    "id": "rails-company_name",
+    "key": "company_name",
+    "sensitive": false
+  }
+]

@@ -82,7 +82,6 @@ RSpec.describe CloseYourIt::Scrubber do
 
     it "keeps an object repeated twice without a cycle whole both times" do
       shared = { "city" => "Rome", "tags" => [ "a" ] }
-      # Not `shipping`: it contains the denylisted `pin` and would be redacted, hiding the check.
       out = scrubber.filter_params("billing" => shared, "delivery" => shared, "list" => [ shared, shared ])
 
       expect(out).to eq(
@@ -331,12 +330,17 @@ RSpec.describe CloseYourIt::Scrubber do
     # CYRB-23: BUILT-IN redaction rule for authentication schemes. Before this ticket
     # `scrub_message` applied only the user-configured patterns (default `[]`) → an
     # `Authorization: Bearer <token>` ending up in an exception message was sent in clear.
-    # CYRB-42 preserves the original credential format even when the backend differs.
+    # Standard authorization headers lose their entire value, including any scheme.
     # The tokens below are placeholders: no real credentials in tests.
     describe "built-in redaction of authentication schemes (CYRB-23)" do
-      it "redacts an Authorization credential while preserving the surrounding message" do
+      it "redacts an Authorization line while preserving the preceding message" do
         out = scrubber.scrub_message("401 on GET /me (Authorization: Bearer cyi_placeholder_0123456789)")
-        expect(out).to eq("401 on GET /me (Authorization: Bearer [FILTERED])")
+        expect(out).to eq("401 on GET /me (Authorization: [FILTERED]")
+      end
+
+      it "removes every part of an authentication header on the same line" do
+        message = "error Authorization: Digest a=first, b=second\nOK"
+        expect(scrubber.scrub_message(message)).to eq("error Authorization: [FILTERED]\nOK")
       end
 
       it "redacts the bare scheme, without the header name" do
@@ -356,11 +360,11 @@ RSpec.describe CloseYourIt::Scrubber do
 
       it "ignores the case of header and scheme" do
         out = scrubber.scrub_message("AUTHORIZATION: BEARER CYI_PLACEHOLDER_0123456789")
-        expect(out).to eq("AUTHORIZATION: BEARER [FILTERED]")
+        expect(out).to eq("AUTHORIZATION: [FILTERED]")
       end
 
       it "redacts Proxy-Authorization and the `key=value` form" do
-        expect(scrubber.scrub_message("Proxy-Authorization: Basic cGxhY2Vob2xkZXI=")).to eq("Proxy-Authorization: Basic [FILTERED]")
+        expect(scrubber.scrub_message("Proxy-Authorization: Basic cGxhY2Vob2xkZXI=")).to eq("Proxy-Authorization: [FILTERED]")
         expect(scrubber.scrub_message("authorization=cyi_placeholder_0123")).to eq("authorization=[FILTERED]")
       end
 
@@ -369,7 +373,7 @@ RSpec.describe CloseYourIt::Scrubber do
           "POST /events\nAuthorization: Bearer cyi_placeholder_0123456789\nContent-Type: application/json\nBearer cyi_placeholder_9876543210\nend"
         )
         expect(out).to eq(
-          "POST /events\nAuthorization: Bearer [FILTERED]\nContent-Type: application/json\nBearer [FILTERED]\nend"
+          "POST /events\nAuthorization: [FILTERED]\nContent-Type: application/json\nBearer [FILTERED]\nend"
         )
       end
 
@@ -392,7 +396,7 @@ RSpec.describe CloseYourIt::Scrubber do
       # Findings of the independent review on the first round (CYRB-23).
       it "redacts the quoted credential (`Token token=\"…\"`)" do
         out = scrubber.scrub_message('Authorization: Token token="cyi_placeholder_0123456789"')
-        expect(out).to eq("Authorization: Token [FILTERED]")
+        expect(out).to eq("Authorization: [FILTERED]")
         expect(out).not_to include("cyi_placeholder_0123456789")
       end
 
@@ -421,7 +425,7 @@ RSpec.describe CloseYourIt::Scrubber do
       it "adds up with the user's scrub_message_patterns (Scenario 2)" do
         out = scrubber(scrub_message_patterns: [ /secret-\d+/ ])
               .scrub_message("Authorization: Bearer cyi_placeholder_0123456789\nretry with Bearer cyi_placeholder_9876 and secret-123")
-        expect(out).to eq("Authorization: Bearer [FILTERED]\nretry with Bearer [FILTERED] and [FILTERED]")
+        expect(out).to eq("Authorization: [FILTERED]\nretry with Bearer [FILTERED] and [FILTERED]")
       end
     end
 
@@ -486,7 +490,7 @@ RSpec.describe CloseYourIt::Scrubber do
 
       it "redacts scalar values under sensitive keys too" do
         message = '{"pin": 1234, "secret": null, "session": false}'
-        expect(scrubber.scrub_message(message)).to eq('{"pin": [FILTERED] "secret": [FILTERED] "session": [FILTERED]')
+        expect(scrubber.scrub_message(message)).to eq('{"pin": "[FILTERED]", "secret": "[FILTERED]", "session": "[FILTERED]"}')
       end
 
       it "redacts a quoted value that never closes up to the end of the text" do
@@ -694,7 +698,7 @@ RSpec.describe CloseYourIt::Scrubber do
 
       out = scrubber.scrub_message(message)
 
-      expect(out).to eq("upload failed \uFFFD (Authorization: Bearer [FILTERED])")
+      expect(out).to eq("upload failed \uFFFD (Authorization: [FILTERED]")
       expect { JSON.generate(out) }.not_to raise_error
     end
 

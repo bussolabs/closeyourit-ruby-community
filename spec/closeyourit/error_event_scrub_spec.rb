@@ -50,7 +50,7 @@ RSpec.describe "ErrorEvent — message scrubbing" do
     ).to_h
     value = payload["exception"]["values"].last["value"]
 
-    expect(value).to eq("401 from the provider (Authorization: Bearer [FILTERED])")
+    expect(value).to eq("401 from the provider (Authorization: [FILTERED]")
     expect(value).not_to include("cyi_placeholder_0123456789")
   end
 

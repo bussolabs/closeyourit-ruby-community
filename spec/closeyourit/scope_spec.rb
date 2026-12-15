@@ -57,7 +57,7 @@ RSpec.describe CloseYourIt::Scope do
       hash = scope.to_event_hash
       expect(hash["tags"]).to eq("password" => "[FILTERED]", "plan" => "pro")
       expect(hash["extra"]).to eq("api_key" => "[FILTERED]", "order_id" => 42)
-      expect(hash["contexts"]).to eq("auth" => { "token" => "[FILTERED]", "scheme" => "bearer" })
+      expect(hash["contexts"]).to eq("auth" => "[FILTERED]")
     end
 
     it "keeps the structure of a context (non-sensitive key), scrubbing only values under sensitive keys" do
